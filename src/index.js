@@ -192,18 +192,18 @@ const TOOLS = [
       properties: {
         prompt: { type: 'string' },
         model: { type: 'string', enum: Object.keys(VIDEO_MODELS), default: 'seedance-2.0' },
-        quality: { type: 'string', enum: QUALITY_ENUM, description: 'Legacy models only, default medium. For H3 use resolution.' },
-        seconds: { type: 'number', description: 'Legacy default 5. H3 default 4; integer 4–30, or 4–15 at 2K.' },
-        aspect: { type: 'string', description: 'e.g. 16:9, 9:16, 1:1; H3 alias for ratio.' },
-        ratio: { type: 'string', enum: ['21:9', '16:9', '4:3', '1:1', '3:4', '9:16'], description: 'H3 only; default 9:16.' },
-        resolution: { type: 'string', enum: ['480p', '768P', '1080p', '2K'], description: 'H3 only; default 768P.' },
+        quality: { type: 'string', enum: QUALITY_ENUM, description: 'Legacy models only, default medium. Omit for H3 and Muse.' },
+        seconds: { type: 'number', description: 'Muse: 2–10 whole seconds, default 10. Legacy default 5. H3 default 4, range 4–30 or 4–15 at 2K.' },
+        aspect: { type: 'string', description: 'Output aspect ratio, e.g. 16:9. For Muse omit for automatic framing.' },
+        ratio: { type: 'string', enum: ['21:9', '16:9', '4:3', '1:1', '3:4', '9:16', '3:2', '2:3'], description: 'H3 defaults to 9:16. Muse also accepts ratio as an alias for aspect, including 3:2 and 2:3 but excluding 21:9.' },
+        resolution: { type: 'string', enum: ['480p', '720p', '768P', '1080p', '2K'], description: 'Muse uses 720p. H3 defaults to 768P and supports 480p/768P/1080p/2K.' },
         fast_mode: { type: 'boolean', description: 'H3 priority mode, default false; doubles the video fee.' },
         context_ir_enabled: { type: 'boolean', description: 'H3 IR, default true; adds a per-request fee.' },
-        generate_audio: { type: 'boolean', description: 'Seedance: generate a synchronized audio track (upstream default true).' },
+        generate_audio: { type: 'boolean', description: 'Seedance audio toggle. Muse always includes sound, so omit or pass true.' },
         return_last_frame: { type: 'boolean', description: 'Seedance: include the last frame URL in the result.' },
         seed: { type: 'integer', minimum: 0, description: 'Seedance: randomness seed.' },
         image_url: { type: 'string', description: 'Legacy single opening-frame/reference image URL. Use reference_images for multiple inputs.' },
-        reference_images: { type: 'array', items: { type: 'string' }, description: 'H3/Seedance reference images. Both accept URL/data/local path; H3 also accepts asset_id. Up to 9 images including frames.' },
+        reference_images: { type: 'array', items: { type: 'string' }, description: 'Muse: up to 9 image URLs, image data URIs or base64 images (11 MiB total, URLs must be publicly accessible). H3 and Seedance also accept local paths. H3 accepts asset_id.' },
         first_frame: { type: 'string', description: 'H3/Seedance explicit first-frame image (URL/data/local path).' },
         last_frame: { type: 'string', description: 'H3/Seedance explicit last-frame image (URL/data/local path).' },
         reference_videos: { type: 'array', items: { type: 'string' }, description: 'H3/Seedance reference videos (URL/local path; H3 also accepts data/asset_id). Up to 3.' },
@@ -304,11 +304,11 @@ const TOOLS = [
       properties: {
         model: { type: 'string' },
         quality: { type: 'string', enum: [...QUALITY_ENUM, 'xhigh', 'max'], description: 'Image 2.5 native quality (default low); legacy models low/medium/high (default medium); omit for H3.' },
-        resolution: { type: 'string', description: 'Image 2.5: 1k/2k/4k. H3: 480p/768P/1080p/2K.' },
-        seconds: { type: 'number', description: 'Video only; H3 defaults to 4.' },
+        resolution: { type: 'string', description: 'Image 2.5: 1k/2k/4k. H3: 480p/768P/1080p/2K. Muse: 720p.' },
+        seconds: { type: 'number', description: 'Video duration in seconds. Muse accepts 2–10 whole seconds and defaults to 10. H3 defaults to 4.' },
         count: { type: 'integer', minimum: 1, description: 'Number of images, default 1.' },
         aspect: { type: 'string' }, size: { type: 'string' }, ratio: { type: 'string' },
-        reference_images: { type: 'array', items: { type: 'string' }, description: 'H3 images/frames for the reservation estimate; URLs or asset IDs. Image 2.5 references can increase actual usage.' },
+        reference_images: { type: 'array', items: { type: 'string' }, description: 'Muse reference images, up to 9. H3 images/frames for the reservation estimate. Image 2.5 references can increase actual usage.' },
         first_frame: { type: 'string' }, last_frame: { type: 'string' },
         reference_videos: { type: 'array', items: { type: 'string' }, description: 'H3 reference videos; the estimate reserves the protocol input upper bound.' },
         reference_audio: { type: 'array', items: { type: 'string' }, description: 'H3 reference audio; no material fee.' },
@@ -346,7 +346,7 @@ async function loadCatalog() {
 }
 
 const server = new Server(
-  { name: 'wanapis-mcp', version: '0.1.4' },
+  { name: 'wanapis-mcp', version: '0.1.5' },
   { capabilities: { tools: {} } }
 );
 
@@ -435,6 +435,10 @@ server.setRequestHandler(CallToolRequestSchema, async (req) => {
           ...(referenceVideos.length ? { referenceVideos } : {}),
           ...(referenceAudio.length ? { referenceAudio } : {}),
         };
+      } else if (VIDEO_MODELS[model]?.family === 'muse') {
+        options = { ...options, referenceImages: a.reference_images,
+          firstFrame: a.first_frame, lastFrame: a.last_frame, referenceVideos: a.reference_videos, referenceAudio: a.reference_audio,
+          generateAudio: a.generate_audio, returnLastFrame: a.return_last_frame, seed: a.seed };
       } else if (model.startsWith('seedance-')) {
         const referenceImages = await resolveSeedanceMediaList(a.reference_images, 'image', model);
         const referenceVideos = await resolveSeedanceMediaList(a.reference_videos, 'video', model);

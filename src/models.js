@@ -12,6 +12,7 @@ export const QUALITY = {
 };
 
 export const VIDEO_MODELS = {
+  'muse-video-ext': { family: 'muse', billing: 'per-second', note: '720p 有声视频；2–10 秒，默认 10 秒；支持最多 9 张参考图' },
   'seedance-2-5-flash': { family: 'seedance_flash', billing: 'per-second', note: 'Seedance 2.5 极速版，480p/720p，4–30秒，支持 10 图/5 视频/5 音频参考' },
   'seedance-2.5': { family: 'seedance', billing: 'per-second', note: '最新一代，画质与一致性最好' },
   'seedance-2.0': { family: 'seedance', billing: 'per-second', note: '标准版，质量优先' },
@@ -189,9 +190,45 @@ export function normalizeImageOptions(model, options = {}) {
   };
 }
 
+const MUSE_ASPECTS = ['1:1', '16:9', '9:16', '4:3', '3:4', '3:2', '2:3'];
+const MUSE_IMAGE_LIMIT = 11 * 1024 * 1024;
+
+function museReferences(options) {
+  const refs = imageReferences(options.referenceImages) ?? [];
+  if (options.imageUrl !== undefined) {
+    if (refs.length) throw new Error('Use either image_url or reference_images for Muse');
+    refs.push(text(options.imageUrl, 'image_url'));
+  }
+  if (refs.length > 9) throw new Error('Muse accepts up to 9 reference images');
+  let bytes = 0;
+  for (const ref of refs) {
+    if (/^https?:\/\//i.test(ref) && new URL(ref).hostname) continue;
+    const data = ref.replace(/^data:image\/[\w.+-]+;base64,/i, '').replace(/[\r\n]/g, '');
+    if (data.length > Math.ceil((MUSE_IMAGE_LIMIT - bytes) / 3) * 4) throw new Error('Muse references exceed 11 MiB');
+    if (!/^[A-Za-z0-9+/]+={0,2}$/.test(data) || data.replace(/=+$/, '').length % 4 === 1 || (data.endsWith('=') && data.length % 4 !== 0)) {
+      throw new Error('Muse references must be HTTP(S) URLs, image data URIs, or base64 images');
+    }
+    bytes += Buffer.from(data, 'base64').length;
+    if (bytes > MUSE_IMAGE_LIMIT) throw new Error('Muse references exceed 11 MiB');
+  }
+  return refs;
+}
+
 export function normalizeVideoOptions(model, options = {}) {
   const spec = VIDEO_MODELS[model];
   if (!spec) throw new Error(`unknown video model: ${model}`);
+  if (spec.family === 'muse') {
+    unsupported(options, ['quality', 'size', 'count', 'fast_mode', 'context_ir_enabled', 'firstFrame', 'lastFrame', 'referenceVideos', 'referenceAudio', 'returnLastFrame', 'seed'], model);
+    const seconds = positiveInteger(options.seconds ?? 10, 'seconds');
+    if (seconds < 2 || seconds > 10) throw new Error('Muse seconds must be 2–10');
+    const resolution = choice(options.resolution ?? '720p', ['720p'], 'resolution');
+    if (options.generateAudio !== undefined && options.generateAudio !== true) throw new Error('Muse always generates audio');
+    if (options.ratio !== undefined && options.aspect !== undefined && options.ratio !== options.aspect) throw new Error('ratio and aspect conflict');
+    const aspect = options.aspect ?? options.ratio;
+    const referenceImages = museReferences(options);
+    return { seconds, resolution, ...(aspect !== undefined ? { aspect: choice(aspect, MUSE_ASPECTS, 'aspect') } : {}),
+      ...(referenceImages.length ? { referenceImages } : {}) };
+  }
   if (spec.family === 'h3') {
     if (options.quality !== undefined) throw new Error('minimax-h3 uses resolution, not quality');
     if (options.aspect !== undefined && options.ratio !== undefined && options.aspect !== options.ratio) {
@@ -256,6 +293,11 @@ export function normalizeVideoOptions(model, options = {}) {
 export function buildVideoBody(model, options = {}) {
   const settings = normalizeVideoOptions(model, options);
   const spec = VIDEO_MODELS[model];
+  if (spec.family === 'muse') {
+    return { model, prompt: text(options.prompt, 'prompt'), duration: settings.seconds, resolution: settings.resolution,
+      ...(settings.aspect ? { aspect_ratio: settings.aspect } : {}),
+      ...(settings.referenceImages ? { image_urls: settings.referenceImages } : {}) };
+  }
   if (spec.family === 'h3') {
     text(options.prompt, 'prompt');
     const { imageUrl, referenceImages, firstFrame, lastFrame, referenceVideos, referenceAudio, ...native } = settings;
@@ -364,6 +406,11 @@ export function modelCapabilities(model) {
     quality: IMAGE25_QUALITIES, resolution: IMAGE25_RESOLUTIONS, count: { minimum: 1 },
     references: true, defaults: { quality: 'low', resolution: '1k', count: 1 },
     billing: 'tier_precharge_with_actual_usage_settlement',
+  };
+  if (video?.family === 'muse') return {
+    resolution: ['720p'], aspect: MUSE_ASPECTS, seconds: { minimum: 2, maximum: 10 },
+    max_reference_images: 9, max_reference_image_bytes_total: MUSE_IMAGE_LIMIT, audio: 'always_on',
+    billing: 'per_second', defaults: { resolution: '720p', seconds: 10 },
   };
   if (video?.family === 'h3') return {
     resolution: H3_RESOLUTIONS, ratio: H3_RATIOS, seconds: { minimum: 4, maximum: 30, maximum_at_2K: 15 },

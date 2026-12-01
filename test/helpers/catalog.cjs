@@ -36,6 +36,7 @@ module.exports = {
         },
       },
     },
+    { model_name: 'muse-video-ext', model_price: 0.021385, video_pricing: { '720p': 0.021385 }, supported_endpoint_types: ['openai-video'], enable_groups: ['default'] },
     { model_name: 'seedance-2.0', model_price: 0.1, enable_groups: ['default'] },
     { model_name: 'gpt-image-2-official', model_price: 0.1, enable_groups: ['default'] },
     { model_name: 'unsupported-image-fixture', model_price: 0.01, supported_endpoint_types: ['image-generation'] },

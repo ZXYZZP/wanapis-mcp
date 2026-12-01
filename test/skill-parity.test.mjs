@@ -146,6 +146,16 @@ test('standalone CLI executes Image 2.5 submission, poll and nested extraction',
   assert.deepEqual(output.media, ['https://cdn.example/image.png']);
 });
 
+test('standalone CLI submits Muse and preserves the exact two-second charge', () => {
+  const model = 'muse-video-ext';
+  const image = 'data:image/png;base64,YQ==';
+  const run = cli(['video', 'fixture', '--model', model, '--seconds', '2', '--reference-image', image],
+    { model, prompt: 'fixture', duration: 2, resolution: '720p', image_urls: [image] });
+  assert.equal(run.chargedCny, 0.04277);
+  assert.equal(cli(['estimate', '--model', model]).estimateCny, 0.21385);
+  assert.throws(() => skill.buildVideoBody(model, { prompt: 'fixture', ...skill.flagOptions({ 'generate-audio': 'false' }) }), /audio/);
+});
+
 test('standalone CLI executes H3 with false IR and exact native request', () => {
   const output = cli(['video', 'offline fixture', '--model', 'minimax-h3', '--context-ir-enabled', 'false'],
     buildVideoBody('minimax-h3', { prompt: 'offline fixture', context_ir_enabled: false }));
@@ -157,7 +167,7 @@ test('standalone CLI catalog and estimate use public metadata and native default
   const output = cli(['estimate', '--model', 'minimax-h3', '--seconds', '16', '--fast-mode', 'true']);
   assert.equal(output.estimateCny, 7.553);
   const rows = cli(['models']);
-  assert.equal(rows.length, 5);
+  assert.equal(rows.length, 6);
   assert.ok(!rows.some((r) => r.model === 'minimax-h3-max'));
 });
 

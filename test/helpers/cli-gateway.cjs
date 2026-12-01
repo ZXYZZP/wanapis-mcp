@@ -18,11 +18,13 @@ global.fetch = async (input, options = {}) => {
     if (process.env.EXPECT_BODY && JSON.stringify(body) !== process.env.EXPECT_BODY) {
       throw new Error(`Unexpected body: ${JSON.stringify(body)}`);
     }
+    if (body.model === 'muse-video-ext') return new Response(JSON.stringify({ code: 'success', data: { task_id: 'muse-offline', status: 'submitted' } }));
     if (body.model === 'minimax-h3') return new Response(JSON.stringify({ id: 'video-fixture', task_id: 'video-fixture', status: 'queued' }));
     return new Response(JSON.stringify({ data: { task_id: 'image-fixture' } }));
   }
   if (url.pathname === '/v1/videos/prompt-optimizations/ir-fixture') return new Response(JSON.stringify({ id: 'ir-fixture', object: 'prompt_optimization', status: 'completed', result: { text: 'Improved CLI prompt' }, billing: { status: 'settled', reserved_quota: 32500, charged_quota: 32500, refunded_quota: 0 } }));
   if (url.pathname === '/v1/video/generations/regen-fixture') return new Response(JSON.stringify({ data: { status: 'SUCCESS', quota: 156000, result_url: 'https://offline.example/regen.mp4', billing: { status: 'pending_usage', reserved_quota: 156000, refunded_quota: 0 } } }));
+  if (url.pathname === '/v1/video/generations/muse-offline') return new Response(JSON.stringify({ data: { status: 'SUCCESS', quota: 21385, result_url: 'https://offline.example/v1/videos/muse-offline/content' } }));
   if (url.pathname === '/v1/video/generations/video-fixture') return new Response(JSON.stringify({ data: { status: 'SUCCESS', quota: 234000, result_url: 'https://offline.example/result.mp4' } }));
   if (url.pathname === '/v1/images/tasks/image-fixture') return new Response(JSON.stringify({ data: { status: 'SUCCESS', data: { data: { result: { images: [{ url: ['https://cdn.example/image.png'] }] } } } } }));
   throw new Error(`Unexpected offline CLI path: ${url.pathname}`);

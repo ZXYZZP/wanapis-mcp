@@ -73,6 +73,16 @@ call `wanapis_check_task` with `kind: "image"` and the returned `task_id`.
 - `reference_images`: URLs for image editing; `aspect` or `size` controls the image size. Conflicting aliases are rejected.
 - MCP defaults explicitly to **low / 1k / one image**. This avoids the service choosing an automatic quality tier when quality is omitted upstream.
 
+### Muse Video
+
+Pass `muse-video-ext` to `wanapis_estimate_cost` or `wanapis_generate_video`. Muse produces a 720p MP4 with sound. Set `seconds` to a whole number from 2 to 10. Omitting it selects 10 seconds.
+
+```json
+{"model":"muse-video-ext","prompt":"A red toy car rolls across a wooden table","seconds":2,"aspect":"16:9"}
+```
+
+For image-guided video, pass up to nine publicly reachable image URLs, image data URIs or base64 images in `reference_images`. The combined original images must fit within 11 MiB. Omit `aspect` for automatic framing. Poll the returned `task_id` with `wanapis_check_task` and `kind: "video"`. Pass `save_dir` to save the MP4. The estimate uses the live 720p per-second rate and your assumed group multiplier.
+
 ### MiniMax H3
 
 Use `minimax-h3`; it returns a video `task_id` and uses the same polling/download tool.
