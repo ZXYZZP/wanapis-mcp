@@ -235,20 +235,11 @@ task and the account usage logs for the amount actually billed.
 
 ## Models
 
-Verified video adapters: `seedance-2.5` / `2.0` / `2.0-fast` / `2.0-mini`,
-`veo3.1-quality` / `fast` / `lite`, `kling-v3` / `v2-6`, `viduq3`,
-`happyhorse-1.0`, `grok-video`, `minimax-h3`.
+Call `wanapis_list_models` (or `node scripts/wanapis.mjs models`) to get the gateway's current media models, defaults, limits and pricing. Use entries with `generatable: true`. Before a generation or an estimate, the client reads the current catalog again. Polling an existing task uses its original task ID.
 
-Verified image adapters: `gpt-image-2`, `gpt-image-2-official`,
-`gpt-image-2.5-flare`, `gpt-image-2.5-sunburst`, `seedream-5-0-pro` / `lite`,
-`seedream-4-5`, `nano-banana-pro`, `nano-banana-2`, `midjourney`.
+A gateway can publish a new model ID using an existing image or video protocol. Version 0.2.0 clients can then discover and call it without a package update. Gateways can also update supported parameters or remove a model from discovery. A new transport or operation requires client support. An `upgrade-required` entry is unavailable for generation on this client.
 
-Run `wanapis_list_models` for the intersection of these adapters and the current
-public catalog. Unsupported new models are not guessed from endpoint labels;
-removed models disappear from this list. Public visibility does not establish
-that a particular API key can use the listed group or that a channel is healthy.
-An unavailable or malformed catalog reports an error instead of displaying an
-unverified static list. Tool discovery remains available offline.
+Gateways without `media_capability_version` use the built-in compatibility profiles for known models in their public catalog. Public discovery does not grant an API key access to a model or group.
 
 ## Standalone Skill
 

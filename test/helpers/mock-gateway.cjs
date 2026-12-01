@@ -7,6 +7,7 @@ let imageResolve;
 let imageReject;
 let downloadAttempts = 0;
 let uploadCount = 0;
+let catalogRevision = 1;
 
 Date.now = () => realNow() + clockOffset;
 global.setTimeout = (callback, delay, ...args) => {
@@ -18,6 +19,10 @@ global.setTimeout = (callback, delay, ...args) => {
 };
 
 process.on('message', (message) => {
+  if (message.type === 'set-catalog') {
+    catalogRevision = message.revision;
+    process.send({ type: 'catalog-set' });
+  }
   if (message.type === 'flush-requests') {
     // The IPC channel preserves ordering with prior http-request messages.
     process.send({ type: 'requests-flushed' });
@@ -80,6 +85,8 @@ global.fetch = async (input, options = {}) => {
     return new Response(JSON.stringify({ data: { task_id: 'video-offline-1' } }));
   }
   if (url.origin === 'https://offline.example' && url.pathname === '/api/pricing') {
+    if (new Headers(options.headers).has('authorization')) throw new Error('Catalog GET included credentials');
+    if (process.env.CATALOG_SCENARIO === 'contract') return new Response(JSON.stringify(require('./contract-catalog.cjs')(catalogRevision)));
     if (process.env.CATALOG_SCENARIO === 'http-error') return new Response('{"message":"offline pricing unavailable"}', { status: 503 });
     if (process.env.CATALOG_SCENARIO === 'malformed') return new Response('{"success":true,"data":{}}');
     if (process.env.CATALOG_SCENARIO === 'empty') return new Response('{"success":true,"data":[]}');

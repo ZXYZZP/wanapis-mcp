@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.2.0
+
+- Discover and use media models from versioned gateway capabilities. Model IDs, generation defaults, parameter limits and explicit rates can change without an MCP or Skill release.
+- Check the catalog before generation and estimates. Unknown protocols require an upgrade, delisted models stop accepting new submissions, and existing task IDs remain queryable. Older gateways use the existing compatibility profiles.
+
 ## 0.1.5
 
 - Add Muse Video (`muse-video-ext`) to video generation, live model discovery and budget estimates in MCP and the standalone Skill. Choose 2–10 seconds at 720p with sound and up to nine reference images.

@@ -25,12 +25,12 @@ const EXT_BY_TYPE = {
 
 export class WanApisClient {
   constructor({ apiKey, baseUrl }) {
-    if (!apiKey) throw new Error('WANAPIS_API_KEY is required');
     this.apiKey = apiKey;
     this.baseUrl = (baseUrl || DEFAULT_BASE).replace(/\/+$/, '').replace(/\/v1$/, '');
   }
 
   async #request(path, { method = 'GET', body, timeoutMs = 120000, authenticated = true } = {}) {
+    if (authenticated && !this.apiKey) throw new Error('WANAPIS_API_KEY is required');
     const ctrl = new AbortController();
     const timer = setTimeout(() => ctrl.abort(), timeoutMs);
     try {
@@ -85,6 +85,7 @@ export class WanApisClient {
    * may bind to the first asset so a mixed set uses the same credential.
    */
   async uploadAsset(filePath, mediaType, bindingAssetId) {
+    if (!this.apiKey) throw new Error('WANAPIS_API_KEY is required');
     if (!['image', 'video', 'audio'].includes(mediaType)) throw new Error('media_type must be image, video or audio');
     const filename = path.basename(filePath);
     let buffer;
@@ -129,6 +130,7 @@ export class WanApisClient {
    * them. The URL never contains a provider name.
    */
   async uploadTemporaryMedia(filePath, mediaType, model) {
+    if (!this.apiKey) throw new Error('WANAPIS_API_KEY is required');
     if (!['image', 'video', 'audio'].includes(mediaType)) throw new Error('media_type must be image, video or audio');
     if (typeof model !== 'string' || !model.startsWith('seedance-')) throw new Error('model must be a Seedance model');
     const filename = path.basename(filePath);

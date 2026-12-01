@@ -132,12 +132,7 @@ accepted by Seedance.
 
 ## Existing adapters
 
-Existing Seedance, Veo, Kling, Vidu, HappyHorse, Grok, Seedream, Nano Banana,
-GPT Image and Midjourney adapters retain their `low` / `medium` / `high` mappings.
-Use `reference/models.md` for capabilities and `models` for the current catalog
-intersection. A newly advertised model is not considered supported until its
-protocol adapter is verified. A public listing does not prove key permissions or
-that a channel is healthy.
+Run `node scripts/wanapis.mjs models --kind video` or `--kind image` for the gateway's current model IDs, defaults, limits and prices. Select a `generatable: true` entry. The CLI reads the catalog again before submitting or estimating. New models using a supported protocol appear automatically. An `upgrade-required` entry needs a newer client. On older gateways, the CLI uses its compatibility profiles for known models still in the catalog.
 
 ```sh
 node scripts/wanapis.mjs image "a red apple" --model gpt-image-2 --quality low --out apple.png

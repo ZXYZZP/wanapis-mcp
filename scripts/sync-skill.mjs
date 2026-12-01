@@ -5,7 +5,7 @@ import { readFile, writeFile } from 'node:fs/promises';
 const target = new URL('../plugins/wanapis-media/skills/wanapis-media/scripts/wanapis.mjs', import.meta.url);
 const start = '// BEGIN GENERATED MEDIA HELPERS';
 const end = '// END GENERATED MEDIA HELPERS';
-const modules = await Promise.all(['models.js', 'catalog.js', 'pricing.js'].map(async (name) => {
+const modules = await Promise.all(['models.js', 'media-contract.js', 'catalog.js', 'pricing.js'].map(async (name) => {
   const source = await readFile(new URL(`../src/${name}`, import.meta.url), 'utf8');
   return `// Source: src/${name}\n` + source.replace(/^import .*;\n/gm, '').replace(/^export /gm, '');
 }));
@@ -19,5 +19,5 @@ if (process.argv.includes('--check')) {
   console.log('Skill helpers match the MCP source.');
 } else {
   await writeFile(target, updated);
-  console.log('Skill helpers synchronized from src/models.js, src/catalog.js and src/pricing.js.');
+  console.log('Skill helpers synchronized from the shared media sources.');
 }

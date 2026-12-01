@@ -129,12 +129,12 @@ test('standalone CLI extracts the nested async image envelope', () => {
   assert.deepEqual(skill.extractMediaUrls(payload), ['https://cdn.example/a.png']);
 });
 
-function cli(args, expectedBody) {
+function cli(args, expectedBody, extraEnv = {}) {
   const run = spawnSync(process.execPath, ['--require', './test/helpers/cli-gateway.cjs',
     'plugins/wanapis-media/skills/wanapis-media/scripts/wanapis.mjs', ...args], {
     cwd: new URL('..', import.meta.url), encoding: 'utf8', timeout: 10000,
     env: { PATH: process.env.PATH, WANAPIS_API_KEY: 'sk-offline-cli', WANAPIS_BASE_URL: 'https://offline.example',
-      ...(expectedBody ? { EXPECT_BODY: JSON.stringify(expectedBody) } : {}) },
+      ...extraEnv, ...(expectedBody ? { EXPECT_BODY: JSON.stringify(expectedBody) } : {}) },
   });
   assert.equal(run.status, 0, run.stderr);
   return JSON.parse(run.stdout);
@@ -167,7 +167,7 @@ test('standalone CLI catalog and estimate use public metadata and native default
   const output = cli(['estimate', '--model', 'minimax-h3', '--seconds', '16', '--fast-mode', 'true']);
   assert.equal(output.estimateCny, 7.553);
   const rows = cli(['models']);
-  assert.equal(rows.length, 6);
+  assert.equal(rows.length, 8);
   assert.ok(!rows.some((r) => r.model === 'minimax-h3-max'));
 });
 
@@ -204,4 +204,19 @@ test('standalone CLI submits content regeneration and reports pending settlement
   assert.equal(output.billing.status, 'pending_usage');
   assert.equal(output.billing.chargedCny, null);
   assert.match(output.costNote, /reserved amount/);
+});
+
+
+test('standalone CLI discovers, quotes and submits models introduced solely in the gateway catalog', () => {
+  const env = { CATALOG_SCENARIO: 'contract' };
+  const model = 'catalog-only-video';
+  const rows = cli(['models'], undefined, env);
+  assert(rows.some(row => row.model === model && row.generatable));
+  assert.equal(cli(['estimate', '--model', model], undefined, env).estimateCny, 0.096);
+  const video = cli(['video', 'new clip', '--model', model, '--aspect', '2:1'],
+    { model, prompt: 'new clip', duration: 3, resolution: '540p', aspect_ratio: '2:1' }, env);
+  assert.equal(video.status, 'success');
+  const image = cli(['image', 'new image', '--model', 'catalog-only-image', '--count', '2'],
+    { model: 'catalog-only-image', prompt: 'new image', n: 2 }, env);
+  assert.deepEqual(image.media, ['https://cdn.example/image.png']);
 });
