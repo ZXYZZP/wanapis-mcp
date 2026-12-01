@@ -77,9 +77,7 @@ prompt and all original media; use `regenerate`. Standalone text optimization is
 
 Current prices and H3 metadata come from the public feed. `--group-ratio` affects
 estimation only and defaults1; it does not discover or select the key's route.
-Missing required prices return an unavailable estimate. The model list is the
-intersection of this adapter registry with the current public catalog; it is not
-a guarantee of a particular key's permissions or a channel's health.
+Use `models` to see the gateway's current capabilities and `estimate` to price a configuration before generation. The tables above describe existing profiles. The gateway can add other model IDs implementing the same supported protocols. Missing required pricing yields an unavailable estimate. Key permissions and actual channel availability are checked at submission.
 
 ## Legacy quality mapping
 

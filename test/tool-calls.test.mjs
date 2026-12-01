@@ -85,6 +85,7 @@ async function startServer(t, extraEnv = {}) {
 
   return {
     requests,
+    get operations() { return requests.filter((request) => request.path !== '/api/pricing'); },
     async call(name, args) {
       const message = await rpc('tools/call', { name, arguments: args });
       assert.equal(message.error, undefined, JSON.stringify(message.error));
@@ -100,7 +101,7 @@ const invalidCalls = [
   ['video missing prompt', 'wanapis_generate_video', {}],
   ['image missing prompt', 'wanapis_generate_image', {}],
   ['prompt has wrong type', 'wanapis_generate_video', { prompt: 42 }],
-  ['quality is outside declared enum', 'wanapis_generate_video', { prompt: 'demo', quality: 'ultra' }],
+  ['quality is unavailable on selected model', 'wanapis_generate_video', { prompt: 'demo', quality: 'ultra' }],
   ['seconds has wrong type', 'wanapis_generate_video', { prompt: 'demo', seconds: '5' }],
   ['reference image has wrong type', 'wanapis_generate_image', { prompt: 'demo', reference_images: [42] }],
   ['unknown model', 'wanapis_generate_video', { prompt: 'demo', model: 'does-not-exist' }],
@@ -110,11 +111,11 @@ const invalidCalls = [
 ];
 
 for (const [label, name, args] of invalidCalls) {
-  test(`invalid tool input: ${label} never makes an HTTP request`, async (t) => {
+  test(`invalid tool input: ${label} never calls a generation endpoint`, async (t) => {
     const server = await startServer(t);
     const result = await server.call(name, args);
     assert.equal(result.isError, true);
-    assert.equal(server.requests.length, 0, JSON.stringify(server.requests));
+    assert.equal(server.operations.length, 0, JSON.stringify(server.requests));
   });
 }
 
@@ -135,21 +136,21 @@ test('Muse two-second quote, authenticated generation and single MP4 download ma
   assert.equal(result.data.saved.length, 1);
   assert.equal(await readFile(result.data.saved[0].path, 'utf8'), 'offline Muse MP4');
   assert.deepEqual(server.requests.map(r => [r.method, r.path]), [
-    ['GET', '/api/pricing'], ['POST', '/v1/video/generations'],
+    ['GET', '/api/pricing'], ['GET', '/api/pricing'], ['POST', '/v1/video/generations'],
     ['GET', '/v1/video/generations/muse-offline'], ['GET', '/v1/videos/muse-offline/content'],
   ]);
-  assert.deepEqual(JSON.parse(server.requests[1].body), {
+  assert.deepEqual(JSON.parse(server.operations[0].body), {
     model, prompt: 'red toy car', duration: 2, resolution: '720p', aspect_ratio: '3:2', image_urls: spec.reference_images,
   });
 });
 
-test('Muse rejects incompatible tool options before HTTP', async (t) => {
+test('Muse rejects incompatible tool options before submission', async (t) => {
   const server = await startServer(t);
   for (const options of [{ generate_audio: false }, { quality: 'high' }, { first_frame: 'x' }, { seed: 1 }, { reference_videos: ['x'] }, { seconds: 1 }, { seconds: 11 }, { seconds: 2.5 }]) {
     const result = await server.call('wanapis_generate_video', { model: 'muse-video-ext', prompt: 'test', ...options });
     assert.equal(result.isError, true, JSON.stringify(options));
   }
-  assert.equal(server.requests.length, 0);
+  assert.equal(server.operations.length, 0);
 });
 
 test('valid video input is submitted once with existing defaults', async (t) => {
@@ -157,8 +158,8 @@ test('valid video input is submitted once with existing defaults', async (t) => 
   const result = await server.call('wanapis_generate_video', { prompt: 'a quiet landscape' });
   assert.equal(result.isError, undefined);
   assert.equal(result.data.task_id, 'video-offline-1');
-  assert.equal(server.requests.length, 1);
-  assert.deepEqual(JSON.parse(server.requests[0].body), {
+  assert.equal(server.operations.length, 1);
+  assert.deepEqual(JSON.parse(server.operations[0].body), {
     model: 'seedance-2.0', prompt: 'a quiet landscape', resolution: '720p', duration: 5,
   });
 });
@@ -176,7 +177,7 @@ test('H3 advanced media builds one typed content request with frames and referen
   });
   assert.equal(result.isError, undefined, JSON.stringify(result.data));
   assert.equal(result.data.task_id, 'video-offline-1');
-  const body = JSON.parse(server.requests[0].body);
+  const body = JSON.parse(server.operations[0].body);
   assert.equal(body.prompt, undefined);
   assert.equal(body.input_reference, undefined);
   assert.deepEqual(body.content.map((item) => [item.type, item.role]), [
@@ -198,12 +199,12 @@ test('H3 local media is uploaded to an opaque asset before one generation submit
     model: 'minimax-h3', prompt: 'scene', context_ir_enabled: false, reference_images: [file],
   });
   assert.equal(result.isError, undefined, JSON.stringify(result.data));
-  assert.equal(server.requests.length, 2);
-  assert.equal(server.requests[0].path, '/v1/videos/assets');
-  assert.equal(server.requests[0].body.model, 'minimax-h3');
-  assert.equal(server.requests[0].body.media_type, 'image');
-  assert.equal(server.requests[1].path, '/v1/video/generations');
-  const body = JSON.parse(server.requests[1].body);
+  assert.equal(server.operations.length, 2);
+  assert.equal(server.operations[0].path, '/v1/videos/assets');
+  assert.equal(server.operations[0].body.model, 'minimax-h3');
+  assert.equal(server.operations[0].body.media_type, 'image');
+  assert.equal(server.operations[1].path, '/v1/video/generations');
+  const body = JSON.parse(server.operations[1].body);
   assert.deepEqual(body.content[1].image_url, { asset_id: 'asset_offline_1' });
   assert.equal(JSON.stringify(body).includes(file), false);
 });
@@ -218,12 +219,12 @@ test('Seedance local media is uploaded to a temporary public URL before one subm
     model: 'seedance-2.0-mini', prompt: 'scene', seconds: 4, reference_images: [file],
   });
   assert.equal(result.isError, undefined, JSON.stringify(result.data));
-  assert.equal(server.requests.length, 2);
-  assert.equal(server.requests[0].path, '/v1/media');
-  assert.equal(server.requests[0].body.model, 'seedance-2.0-mini');
-  assert.equal(server.requests[0].body.media_type, 'image');
-  assert.equal(server.requests[1].path, '/v1/video/generations');
-  const body = JSON.parse(server.requests[1].body);
+  assert.equal(server.operations.length, 2);
+  assert.equal(server.operations[0].path, '/v1/media');
+  assert.equal(server.operations[0].body.model, 'seedance-2.0-mini');
+  assert.equal(server.operations[0].body.media_type, 'image');
+  assert.equal(server.operations[1].path, '/v1/video/generations');
+  const body = JSON.parse(server.operations[1].body);
   assert.deepEqual(body.image_urls, ['https://offline.example/v1/media/media_offline_1?expires=9999999999&signature=offline']);
   assert.equal(JSON.stringify(body).includes(file), false);
 });
@@ -237,9 +238,9 @@ test('upload_media with a Seedance model returns a temporary URL', async (t) => 
   const result = await server.call('wanapis_upload_media', { path: file, media_type: 'video', model: 'seedance-2.0' });
   assert.equal(result.isError, undefined, JSON.stringify(result.data));
   assert.equal(result.data.url, 'https://offline.example/v1/media/media_offline_1?expires=9999999999&signature=offline');
-  assert.equal(server.requests[0].path, '/v1/media');
-  assert.equal(server.requests[0].body.model, 'seedance-2.0');
-  assert.equal(server.requests[0].body.media_type, 'video');
+  assert.equal(server.operations[0].path, '/v1/media');
+  assert.equal(server.operations[0].body.model, 'seedance-2.0');
+  assert.equal(server.operations[0].body.media_type, 'video');
 });
 
 test('upload_media returns the opaque asset and reuses a binding', async (t) => {
@@ -251,7 +252,7 @@ test('upload_media returns the opaque asset and reuses a binding', async (t) => 
   const result = await server.call('wanapis_upload_media', { path: file, media_type: 'video', binding_asset_id: 'asset_existing_1' });
   assert.equal(result.isError, undefined, JSON.stringify(result.data));
   assert.equal(result.data.asset_id, 'asset_offline_1');
-  assert.equal(server.requests[0].body.binding_asset_id, 'asset_existing_1');
+  assert.equal(server.operations[0].body.binding_asset_id, 'asset_existing_1');
 });
 
 test('content regeneration submits the original prompt and references to the source path', async (t) => {
@@ -262,8 +263,8 @@ test('content regeneration submits the original prompt and references to the sou
   });
   assert.equal(result.isError, undefined, JSON.stringify(result.data));
   assert.equal(result.data.task_id, 'regen-offline-1');
-  assert.equal(server.requests[0].path, '/v1/videos/video-offline-1/regenerations');
-  const body = JSON.parse(server.requests[0].body);
+  assert.equal(server.operations[0].path, '/v1/videos/video-offline-1/regenerations');
+  const body = JSON.parse(server.operations[0].body);
   assert.equal(body.mode, 'content');
   assert.equal(body.resolution, '2K');
   assert.deepEqual(body.content.map((item) => item.type), ['text', 'image_url']);
@@ -274,7 +275,7 @@ test('standalone prompt optimization is a text task with billing', async (t) => 
   const submitted = await server.call('wanapis_optimize_prompt', { prompt: 'make it cinematic' });
   assert.equal(submitted.isError, undefined, JSON.stringify(submitted.data));
   assert.equal(submitted.data.task_id, 'ir-offline-1');
-  assert.equal(server.requests[0].path, '/v1/videos/prompt-optimizations');
+  assert.equal(server.operations[0].path, '/v1/videos/prompt-optimizations');
   const checked = await server.call('wanapis_check_task', { task_id: 'ir-offline-1', kind: 'prompt' });
   assert.equal(checked.data.status, 'completed');
   assert.equal(checked.data.text, 'Improved offline prompt');
@@ -313,7 +314,7 @@ test('Seedance media request uses the canonical apimart fields', async (t) => {
   });
   assert.equal(result.isError, undefined, JSON.stringify(result.data));
   assert.equal(result.data.task_id, 'video-offline-1');
-  const body = JSON.parse(server.requests[0].body);
+  const body = JSON.parse(server.operations[0].body);
   assert.equal(body.resolution, '480p');
   assert.equal(body.duration, 4);
   assert.equal(body.size, '16:9');
@@ -325,14 +326,14 @@ test('Seedance media request uses the canonical apimart fields', async (t) => {
   assert.equal(body.seed, 7);
 });
 
-test('Seedance rejects H3 asset IDs before any HTTP request', async (t) => {
+test('Seedance rejects H3 asset IDs before uploading or submitting', async (t) => {
   const server = await startServer(t);
   const result = await server.call('wanapis_generate_video', {
     model: 'seedance-2.0-mini', prompt: 'scene', reference_images: ['asset_0123456789abcdef0123456789abcdef'],
   });
   assert.equal(result.isError, true);
   assert.match(result.data.error, /H3 asset IDs/);
-  assert.equal(server.requests.length, 0);
+  assert.equal(server.operations.length, 0);
 });
 
 test('finished image job can be checked again to download without generating twice', async (t) => {
@@ -410,7 +411,7 @@ for (const model of ['gpt-image-2.5-flare', 'gpt-image-2.5-sunburst']) {
     });
     assert.equal(created.isError, undefined, JSON.stringify(created.data));
     assert.equal(created.data.task_id, 'image-offline-1');
-    assert.deepEqual(JSON.parse(server.requests[0].body), {
+    assert.deepEqual(JSON.parse(server.operations[0].body), {
       model, prompt: 'offline edit', quality: 'xhigh', resolution: '2k', n: 2,
       size: '3:2', image_urls: ['https://cdn.example/reference.png'],
     });
@@ -425,7 +426,7 @@ test('Image 2.5 defaults explicitly use low, 1k and one image', async (t) => {
   const server = await startServer(t);
   const result = await server.call('wanapis_generate_image', { model: 'gpt-image-2.5-flare', prompt: 'fixture' });
   assert.equal(result.isError, undefined);
-  assert.deepEqual(JSON.parse(server.requests[0].body), {
+  assert.deepEqual(JSON.parse(server.operations[0].body), {
     model: 'gpt-image-2.5-flare', prompt: 'fixture', quality: 'low', resolution: '1k', n: 1,
   });
 });
@@ -438,7 +439,7 @@ test('H3 defaults and reference image use native fields, then download once', as
     model: 'minimax-h3', prompt: 'fixture', image_url: 'https://cdn.example/frame.png', context_ir_enabled: false,
   });
   assert.equal(created.isError, undefined, JSON.stringify(created.data));
-  assert.deepEqual(JSON.parse(server.requests[0].body), {
+  assert.deepEqual(JSON.parse(server.operations[0].body), {
     model: 'minimax-h3', prompt: 'fixture', resolution: '768P', ratio: '9:16', seconds: 4,
     fast_mode: false, context_ir_enabled: false, input_reference: { image_url: 'https://cdn.example/frame.png' },
   });
@@ -454,7 +455,7 @@ test('failed H3 task reports its error without downloading', async (t) => {
   const result = await server.call('wanapis_check_task', { task_id: 'video-offline-1', save_dir: '/unused' });
   assert.equal(result.data.status, 'failure');
   assert.equal(result.data.failReason, 'offline render failed');
-  assert.equal(server.requests.length, 1);
+  assert.equal(server.operations.length, 1);
 });
 
 for (const [name, args] of [
@@ -474,11 +475,11 @@ for (const [name, args] of [
   ['wanapis_generate_image', { model: 'gpt-image-2.5-flare', prompt: 'p', resolution: '8k' }],
   ['wanapis_estimate_cost', { model: 'minimax-h3', seconds: 3 }],
 ]) {
-  test(`model-specific invalid input makes no HTTP: ${JSON.stringify(args)}`, async (t) => {
+  test(`model-specific invalid input makes no upload or submission: ${JSON.stringify(args)}`, async (t) => {
     const server = await startServer(t);
     const result = await server.call(name, args);
     assert.equal(result.isError, true);
-    assert.equal(server.requests.length, 0);
+    assert.equal(server.operations.length, 0);
   });
 }
 
@@ -487,7 +488,7 @@ test('live models intersect the verified adapters and fetch prices without key',
   const result = await server.call('wanapis_list_models', {});
   assert.equal(result.isError, undefined);
   assert.deepEqual(result.data.models.map((r) => r.model).sort(), [
-    'gpt-image-2.5-flare', 'gpt-image-2.5-sunburst', 'minimax-h3', 'muse-video-ext', 'seedance-2.0', 'gpt-image-2-official',
+    'gpt-image-2.5-flare', 'gpt-image-2.5-sunburst', 'minimax-h3', 'muse-video-ext', 'seedance-2.0', 'seedance-2.0-mini', 'gpt-image-2', 'gpt-image-2-official',
   ].sort());
   assert.equal(server.requests[0].headers.authorization, undefined);
   assert.ok(result.data.models.find((r) => r.model === 'minimax-h3').capabilities);
@@ -544,4 +545,47 @@ test('wanapis_check_task media_note distinguishes gateway proxy URLs from direct
   const vid = await server.call('wanapis_check_task', { task_id: 'video-offline-1', kind: 'video' });
   assert.deepEqual(vid.data.media, ['https://offline.example/v1/videos/video-offline-1/content']);
   assert.match(vid.data.media_note, /need the WanAPIs key.*401/i);
+});
+
+
+test('one running MCP server follows gateway additions, changes and removals without a release', async t => {
+  const server = await startServer(t, { CATALOG_SCENARIO: 'contract' });
+  const model = 'catalog-only-video';
+  const invoke = (tool, options) => server.call(`wanapis_${tool}`, options);
+  const list = await invoke('list_models', {});
+  assert.equal(list.isError, undefined, JSON.stringify(list.data));
+  assert(list.data.models.some(row => row.model === model && row.generatable));
+  assert(list.data.models.some(row => row.model === 'catalog-future-video' && !row.generatable));
+  assert.equal((await invoke('estimate_cost', { model })).data.estimate, 0.096);
+  const video = await invoke('generate_video', { model, prompt: 'new clip', aspect: '2:1' });
+  assert.equal(video.isError, undefined, JSON.stringify(video.data));
+  assert.deepEqual(JSON.parse(server.operations.at(-1).body), { model, prompt: 'new clip', duration: 3, resolution: '540p', aspect_ratio: '2:1' });
+  const image = await invoke('generate_image', { model: 'catalog-only-image', prompt: 'new image', count: 2 });
+  assert.equal(image.data.task_id, 'image-offline-1');
+  assert.equal(server.operations.at(-1).path, '/v1/images/tasks');
+  const initialPosts = server.operations.length;
+  await server.control('set-catalog', { revision: 2 }, 'catalog-set');
+  assert.equal((await invoke('estimate_cost', { model })).data.estimate, 0.16);
+  assert.equal((await invoke('generate_video', { model, prompt: 'p', seconds: 7 })).isError, true);
+  await server.control('set-catalog', { revision: 3 }, 'catalog-set');
+  for (const name of [model, 'catalog-future-video', 'muse-video-ext']) {
+    assert.equal((await invoke('generate_video', { model: name, prompt: 'p' })).isError, true);
+  }
+  const oldJob = await invoke('check_task', { kind: 'video', task_id: 'video-offline-1' });
+  assert.equal(oldJob.data.status, 'success');
+  assert.equal(server.operations.length, initialPosts + 1);
+  assert.equal(server.operations.at(-1).method, 'GET');
+});
+
+
+test('new submissions fail closed when catalog is unavailable, while public tools work without a key', async t => {
+  const server = await startServer(t, { CATALOG_SCENARIO: 'http-error' });
+  const result = await server.call('wanapis_generate_video', { model: 'muse-video-ext', prompt: 'fixture' });
+  assert.equal(result.isError, true);
+  assert.deepEqual(server.operations, []);
+  const anonymous = await startServer(t, { WANAPIS_API_KEY: '', CATALOG_SCENARIO: 'contract' });
+  assert.equal((await anonymous.call('wanapis_estimate_cost', { model: 'catalog-only-video' })).data.estimate, 0.096);
+  const denied = await anonymous.call('wanapis_generate_video', { model: 'catalog-only-video', prompt: 'fixture' });
+  assert.equal(denied.isError, true);
+  assert.deepEqual(anonymous.operations, []);
 });

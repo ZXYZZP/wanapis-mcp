@@ -5,7 +5,8 @@ global.fetch = async (input, options = {}) => {
   const url = new URL(String(input));
   if (url.pathname === '/api/pricing') {
     if (new Headers(options.headers).has('authorization')) throw new Error('Public catalog leaked Authorization');
-    return new Response(JSON.stringify(require('./catalog.cjs')));
+    const data = process.env.CATALOG_SCENARIO === 'contract' ? require('./contract-catalog.cjs')() : require('./catalog.cjs');
+    return new Response(JSON.stringify(data));
   }
   if (url.origin !== 'https://offline.example') throw new Error('Unexpected external request');
   if (options.method === 'POST') {
@@ -15,10 +16,11 @@ global.fetch = async (input, options = {}) => {
     const body = JSON.parse(options.body);
     if (url.pathname === '/v1/videos/prompt-optimizations') return new Response(JSON.stringify({ id: 'ir-fixture', object: 'prompt_optimization', status: 'queued' }));
     if (url.pathname.endsWith('/regenerations')) return new Response(JSON.stringify({ id: 'regen-fixture', task_id: 'regen-fixture', status: 'queued' }));
-    if (process.env.EXPECT_BODY && JSON.stringify(body) !== process.env.EXPECT_BODY) {
+    if (process.env.EXPECT_BODY && !require('node:util').isDeepStrictEqual(body, JSON.parse(process.env.EXPECT_BODY))) {
       throw new Error(`Unexpected body: ${JSON.stringify(body)}`);
     }
     if (body.model === 'muse-video-ext') return new Response(JSON.stringify({ code: 'success', data: { task_id: 'muse-offline', status: 'submitted' } }));
+    if (body.model === 'catalog-only-video') return new Response(JSON.stringify({ data: { task_id: 'video-fixture' } }));
     if (body.model === 'minimax-h3') return new Response(JSON.stringify({ id: 'video-fixture', task_id: 'video-fixture', status: 'queued' }));
     return new Response(JSON.stringify({ data: { task_id: 'image-fixture' } }));
   }

@@ -1,4 +1,5 @@
 import { IMAGE_MODELS, QUALITY, VIDEO_MODELS, normalizeImageOptions, normalizeVideoOptions } from './models.js';
+import { resolveMediaAdapter, normalizeCatalogOptions, catalogQuote, product, sum, mediaQuoteQuota } from './media-contract.js';
 
 const QUOTA_PER_CNY = 500000;
 const PRICE_NOTE = 'Public catalog budget with an assumed group multiplier; the API key route and final charge are not established by this estimate.';
@@ -26,42 +27,33 @@ export function normalizeEstimateOptions(model, options = {}) {
   return { settings, groupRatio };
 }
 
+// Never echo prompts, reference URLs, data URIs, local filenames or asset IDs in a quote, even on failure.
+function estimateSettings(settings) {
+  const out = {};
+  for (const key of ['seconds', 'count', 'resolution', 'quality', 'aspect', 'ratio', 'size', 'fast_mode', 'context_ir_enabled', 'generate_audio', 'generateAudio', 'returnLastFrame', 'seed', 'reference_image_count']) {
+    if (Object.hasOwn(settings, key) && ['string', 'number', 'boolean'].includes(typeof settings[key])) out[key] = settings[key];
+  }
+  const images = settings.referenceImages ?? settings.reference_images;
+  const frames = Number(Boolean(settings.firstFrame)) + Number(Boolean(settings.lastFrame)) + Number(Boolean(settings.imageUrl));
+  if (images || frames) out.reference_image_count = (images?.length ?? 0) + frames;
+  if (settings.referenceVideos) out.reference_video_count = settings.referenceVideos.length;
+  if (settings.referenceAudio) out.reference_audio_count = settings.referenceAudio.length;
+  return out;
+}
+
 function unavailable(model, groupRatio, note, settings) {
   return { model, estimate: null, currency: 'CNY', group_ratio: groupRatio,
-    group_ratio_source: 'user_assumption', settings, note };
-}
-
-// Decimal retail prices must round once, half-up, at the gateway's quota precision.
-function decimal(value) {
-  if (typeof value === 'object') return value;
-  const [mantissa, exponent = '0'] = String(value).split(/e/i);
-  const [whole, fraction = ''] = mantissa.split('.');
-  const scale = fraction.length - Number(exponent);
-  const units = BigInt(whole + fraction);
-  return scale >= 0 ? { units, scale } : { units: units * 10n ** BigInt(-scale), scale: 0 };
-}
-
-function product(...values) {
-  return values.map(decimal).reduce((a, b) => ({ units: a.units * b.units, scale: a.scale + b.scale }), { units: 1n, scale: 0 });
-}
-
-function sum(a, b) {
-  a = decimal(a); b = decimal(b);
-  const scale = Math.max(a.scale, b.scale);
-  return { units: a.units * 10n ** BigInt(scale - a.scale) + b.units * 10n ** BigInt(scale - b.scale), scale };
+    group_ratio_source: 'user_assumption', settings: estimateSettings(settings), note };
 }
 
 function quoted(model, rawAmount, groupRatio, details) {
-  const amount = product(rawAmount, groupRatio, QUOTA_PER_CNY);
-  const denominator = 10n ** BigInt(amount.scale);
-  const rounded = amount.units / denominator + (amount.units % denominator * 2n >= denominator ? 1n : 0n);
-  if (rounded < 0n || rounded > BigInt(Number.MAX_SAFE_INTEGER)) {
+  const quota = mediaQuoteQuota(rawAmount, groupRatio);
+  if (quota === null) {
     return unavailable(model, groupRatio, 'Price calculation is outside the supported numeric range', details.settings);
   }
-  const quota = Number(rounded);
   return { model, estimate: quota / QUOTA_PER_CNY, estimated_quota: quota,
     currency: 'CNY', group_ratio: groupRatio, group_ratio_source: 'user_assumption',
-    ...details };
+    ...details, settings: estimateSettings(details.settings) };
 }
 
 function legacyPrice(model, entry, { quality, seconds, count }) {
@@ -86,14 +78,45 @@ function legacyPrice(model, entry, { quality, seconds, count }) {
 }
 
 export function estimateCost(catalog, model, options = {}) {
-  const { settings, groupRatio } = normalizeEstimateOptions(model, options);
+  if (options === null || typeof options !== 'object' || ![null, Object.prototype].includes(Object.getPrototypeOf(options))) throw new Error('Media options must be a plain object');
+  const { group_ratio: groupRatio = 1, ...inputs } = options;
+  if (!finiteRate(groupRatio)) throw new Error('group_ratio must be a finite non-negative number');
   const entry = catalog.entries.get(model);
-  if (!entry) return unavailable(model, groupRatio, 'Model is absent from the public pricing catalog', settings);
-  if (IMAGE_MODELS[model]?.family === 'gptimage25') {
+  if (!entry) return unavailable(model, groupRatio, 'Model is absent from the public pricing catalog', {});
+  const modern = Object.hasOwn(catalog, 'media_capability_version');
+  let profile = model, settings, kind;
+  if (modern) {
+    let resolved;
+    try {
+      kind = entry.media_capabilities?.kind;
+      if (!Object.hasOwn(entry, 'media_capabilities') || entry.media_capabilities === null) return unavailable(model, groupRatio, 'No published media capability', {});
+      if (!['video', 'image'].includes(kind)) return unavailable(model, groupRatio, 'upgrade-required: unknown media kind', {});
+      resolved = resolveMediaAdapter(catalog, kind, model);
+    } catch (e) { return unavailable(model, groupRatio, e.message, {}); }
+    if (resolved.adapter !== 'builtin') {
+      settings = normalizeCatalogOptions(resolved, inputs);
+      const quote = catalogQuote(resolved, settings, groupRatio);
+      if (!quote) return unavailable(model, groupRatio, 'Selected media pricing or billing defaults are missing or invalid', settings);
+      return { model, ...quote, settings: estimateSettings(settings), currency: 'CNY', group_ratio: groupRatio,
+        group_ratio_source: 'user_assumption', pricing_version: catalog.pricing_version,
+        note: resolved.billing === 'image_tiers' ? `${PRICE_NOTE} Tier precharge only; actual usage can change the final charge.` : PRICE_NOTE };
+    }
+    profile = resolved.profile;
+    settings = (kind === 'image' ? normalizeImageOptions : normalizeVideoOptions)(profile, inputs);
+  } else if (VIDEO_MODELS[profile]?.family === 'seedance_flash' && inputs.referenceVideos !== undefined) {
+    settings = normalizeVideoOptions(profile, inputs);
+  } else {
+    settings = normalizeEstimateOptions(profile, options).settings;
+  }
+  if (VIDEO_MODELS[profile]?.family === 'seedance_flash' && settings.referenceVideos?.length) {
+    return unavailable(model, groupRatio, 'Seedance Flash reference-video input pricing and reservation cannot be determined from the output rates', settings);
+  }
+  if (IMAGE_MODELS[profile]?.family === 'gptimage25') {
     const ratios = entry.image_tier_ratios;
-    const quality = settings.quality === 'low' ? 1 : ratios?.[`quality:${settings.quality}`];
-    const resolution = settings.resolution === '1k' ? 1 : ratios?.[`resolution:${settings.resolution}`];
-    if (![entry.model_price, quality, resolution].every(finiteRate)) {
+    const multiplier = (key, base) => ratios && Object.hasOwn(ratios, key) ? ratios[key] : (base ? 1 : undefined);
+    const quality = multiplier(`quality:${settings.quality}`, settings.quality === 'low');
+    const resolution = multiplier(`resolution:${settings.resolution}`, settings.resolution === '1k');
+    if (!ratios || !Object.keys(ratios).length || ![entry.model_price, quality, resolution].every((v) => finiteRate(v) && v > 0)) {
       return unavailable(model, groupRatio, 'Image tier pricing is missing or invalid', settings);
     }
     return quoted(model, product(entry.model_price, quality, resolution, settings.count), groupRatio, {
@@ -103,7 +126,7 @@ export function estimateCost(catalog, model, options = {}) {
       note: `${PRICE_NOTE} Image tasks settle on actual usage; references, dimensions and prompt content can increase the charge beyond this tier precharge.`,
     });
   }
-  if (VIDEO_MODELS[model]?.family === 'muse') {
+  if (VIDEO_MODELS[profile]?.family === 'muse') {
     const rate = entry.video_pricing?.[settings.resolution];
     if (!finiteRate(rate) || rate === 0) return unavailable(model, groupRatio, 'Muse 720p per-second pricing is missing or invalid', settings);
     return quoted(model, product(rate, settings.seconds), groupRatio, {
@@ -111,7 +134,7 @@ export function estimateCost(catalog, model, options = {}) {
       estimate_kind: 'specification_budget', breakdown: { price_per_second: rate, seconds: settings.seconds }, note: PRICE_NOTE,
     });
   }
-  if (VIDEO_MODELS[model]?.family === 'h3') {
+  if (VIDEO_MODELS[profile]?.family === 'h3') {
     const meta = entry.video_pricing_meta;
     const rate = entry.video_pricing?.[settings.resolution];
     if (!meta || typeof meta.version !== 'string' || !Array.isArray(meta.resolutions) || !meta.resolutions.includes(settings.resolution) ||
@@ -166,7 +189,8 @@ export function estimateCost(catalog, model, options = {}) {
       const videoFee = video;
       const referenceFee = referenceRate * referenceSeconds * long * fast;
       const imageFee = extraImages > 0 ? extraPrice * extraImages * long * fast : 0;
-      const amount = sum(sum(videoFee, referenceFee), sum(imageFee, ir));
+      const mediaFees = sum(product(referenceRate, referenceSeconds), product(extraImages, extraImages ? extraPrice : 0));
+      const amount = sum(product(sum(product(rate, settings.seconds), mediaFees), long, fast), ir);
       return quoted(model, amount, groupRatio, {
         basis: `(${rate}/s × ${settings.seconds}s + ref ${referenceRate}/s × reserved ${referenceSeconds}s + extra img ${extraPrice} × ${extraImages}) × long ${long} × fast ${fast} + IR ${ir}; × group ${groupRatio}`,
         estimate_kind: 'reservation_upper_bound', pricing_version: meta.version, settings,
@@ -183,10 +207,33 @@ export function estimateCost(catalog, model, options = {}) {
       note: PRICE_NOTE,
     });
   }
+  if (modern) {
+    // Legacy profiles still translate quality locally. Price the native tier actually sent;
+    // do not pick the first available rate or confuse a per-call base with a per-second rate.
+    const spec = kind === 'image' ? IMAGE_MODELS[profile] : VIDEO_MODELS[profile];
+    const tier = QUALITY[spec.family]?.[settings.quality];
+    const table = kind === 'image' ? entry.image_pricing : entry.video_pricing;
+    let rate = entry.model_price, units = 1;
+    if (table !== undefined || (kind === 'video' && spec.billing === 'per-second')) {
+      const keys = kind === 'video' ? [tier, 'default', '*'] : [tier];
+      const selected = keys.find((key) => key !== undefined && table && Object.hasOwn(table, key));
+      rate = selected === undefined ? undefined : table[selected];
+      if (kind === 'video') units = settings.seconds;
+    } else if (kind === 'image' && Object.hasOwn(entry, 'image_tier_ratios')) {
+      const ratios = entry.image_tier_ratios;
+      const key = `resolution:${tier?.toLowerCase()}`;
+      const r = ratios && Object.hasOwn(ratios, key) ? ratios[key] : tier === '1K' ? 1 : undefined;
+      if (!ratios || !Object.keys(ratios).length || !finiteRate(r) || r <= 0) rate = undefined;
+      else units = r;
+    }
+    if (!finiteRate(rate) || rate <= 0 || !finiteRate(units) || units <= 0) return unavailable(model, groupRatio, 'Selected native tier pricing is missing or invalid', settings);
+    return quoted(model, product(rate, units), groupRatio, { settings, basis: `${rate} × ${units} × group ${groupRatio}`,
+      estimate_kind: 'specification_budget', pricing_version: catalog.pricing_version, note: PRICE_NOTE });
+  }
   const price = legacyPrice(model, entry, settings);
   if (!price) return unavailable(model, groupRatio, 'No price configured for this model', settings);
   // Preserve the legacy four-decimal display while identifying it as a budget.
   return { model, estimate: Number((price.amount * groupRatio).toFixed(4)), currency: 'CNY',
-    basis: `${price.basis} × group ${groupRatio}`, settings, group_ratio: groupRatio,
+    basis: `${price.basis} × group ${groupRatio}`, settings: estimateSettings(settings), group_ratio: groupRatio,
     group_ratio_source: 'user_assumption', estimate_kind: 'budget', pricing_version: catalog.pricing_version, note: PRICE_NOTE };
 }

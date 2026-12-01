@@ -210,8 +210,8 @@ test('catalog listing only intersects adapters, preserving public pricing contex
   const c = catalog();
   assert.deepEqual(c.group_ratio, fixture.group_ratio);
   assert.deepEqual(c.auto_groups, ['default']);
-  assert.equal(listCatalogModels(c, 'image').length, 3);
-  assert.equal(listCatalogModels(c, 'video').length, 3);
+  assert.equal(listCatalogModels(c, 'image').length, 4);
+  assert.equal(listCatalogModels(c, 'video').length, 4);
   assert.ok(!listCatalogModels(c).some((r) => r.model === 'minimax-h3-max'));
   assert.deepEqual(listCatalogModels(parseCatalog({ success: true, data: [] })), []);
   for (const payload of [null, { data: {} }, { success: false, data: [] }, { data: [null] }, { data: [{ model_name: 'x' }, { model_name: 'x' }] }]) {

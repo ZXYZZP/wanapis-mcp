@@ -27,16 +27,12 @@ import {
 } from '@modelcontextprotocol/sdk/types.js';
 import { WanApisClient, extractMediaUrls, taskStatus } from './client.js';
 import {
-  IMAGE_MODELS,
-  VIDEO_MODELS,
-  buildImageBody,
-  buildVideoBody,
   buildRegenerationBody,
   buildPromptOptimizationBody,
-  submitPath,
 } from './models.js';
 import { parseCatalog, listCatalogModels } from './catalog.js';
-import { estimateCost, normalizeEstimateOptions } from './pricing.js';
+import { buildCatalogBody, resolveMediaAdapter } from './media-contract.js';
+import { estimateCost } from './pricing.js';
 
 const client = new WanApisClient({
   apiKey: process.env.WANAPIS_API_KEY,
@@ -91,8 +87,6 @@ async function resolveSeedanceMediaList(values, mediaType, model) {
   return out;
 }
 
-const QUALITY_ENUM = ['low', 'medium', 'high'];
-
 /** 各家上游对"成功"的叫法不统一，全部归一到这里。 */
 const DONE_OK = new Set(['success', 'succeeded', 'completed']);
 
@@ -140,10 +134,14 @@ function syncImageUrls(res) {
   return (res?.data ?? []).map((d) => d?.url).filter((u) => typeof u === 'string');
 }
 
-const modelList = (m) =>
-  Object.entries(m)
-    .map(([id, s]) => `${id} (${s.note})`)
-    .join('; ');
+// The tool schema describes the input vocabulary; each gateway model supplies its own limits.
+function mediaOptions(args) {
+  const { model, reference_images, image_url, first_frame, last_frame, reference_videos, reference_audio,
+    generate_audio, return_last_frame, ...options } = args;
+  return { ...options, referenceImages: reference_images, imageUrl: image_url,
+    firstFrame: first_frame, lastFrame: last_frame, referenceVideos: reference_videos,
+    referenceAudio: reference_audio, generateAudio: generate_audio, returnLastFrame: return_last_frame };
+}
 
 const TOOLS = [
   {
@@ -151,23 +149,17 @@ const TOOLS = [
     description:
       'Generate an image with WanAPIs. Returns image URLs directly if it finishes quickly, ' +
       'otherwise a job_id to poll with wanapis_check_task (generation can take 1-5 minutes). ' +
-      'Image 2.5 returns an async task_id; quality and resolution are independent and default to low/1k/1 image. ' +
-      'Midjourney returns 4 images per call (its 2x2 grid, split). ' +
-      `Models: ${modelList(IMAGE_MODELS)}`,
+      'Use wanapis_list_models for current image model IDs, options and defaults.',
     inputSchema: {
       type: 'object',
       properties: {
         prompt: { type: 'string', description: 'What to generate.' },
-        model: { type: 'string', enum: Object.keys(IMAGE_MODELS), default: 'gpt-image-2' },
-        quality: {
-          type: 'string',
-          enum: [...QUALITY_ENUM, 'xhigh', 'max'],
-          description: 'Image 2.5: native quality, default low; resolution is independent. Other models: low/medium/high mapped to resolution, default medium.',
-        },
-        aspect: { type: 'string', description: 'Aspect ratio, e.g. 1:1, 16:9, 9:16.' },
-        size: { type: 'string', description: 'Image 2.5 only: native size/aspect; do not conflict with aspect.' },
-        resolution: { type: 'string', enum: ['1k', '2k', '4k'], description: 'Image 2.5 only: independent resolution, default 1k.' },
-        count: { type: 'integer', minimum: 1, description: 'Image 2.5 image count, default 1. Other models accept only 1.' },
+        model: { type: 'string', minLength: 1, default: 'gpt-image-2' },
+        quality: { type: 'string', description: 'Quality tier accepted by the selected model.' },
+        aspect: { type: 'string', description: 'Aspect ratio supported by the selected model.' },
+        size: { type: 'string', description: 'Image size where supported.' },
+        resolution: { type: 'string', description: 'Resolution from the model capabilities.' },
+        count: { type: 'integer', minimum: 1, description: 'Number of images where supported.' },
         reference_images: {
           type: 'array',
           items: { type: 'string' },
@@ -183,20 +175,17 @@ const TOOLS = [
     description:
       'Start a video generation. Returns a task_id immediately — video takes ~100s, ' +
       'so poll wanapis_check_task until status is completed. ' +
-      'MiniMax H3 defaults to 4 seconds, 768P, 9:16, fast_mode=false and IR enabled; use resolution instead of quality. ' +
-      'H3 accepts up to 9 images (reference/first/last frame), 3 reference videos and 3 audio clips; ' +
-      'local file paths are uploaded automatically (H3 as opaque assets, Seedance as a temporary signed URL). ' +
-      `Models: ${modelList(VIDEO_MODELS)}`,
+      'Use wanapis_list_models for current video model IDs, options and reference-media limits.',
     inputSchema: {
       type: 'object',
       properties: {
         prompt: { type: 'string' },
-        model: { type: 'string', enum: Object.keys(VIDEO_MODELS), default: 'seedance-2.0' },
-        quality: { type: 'string', enum: QUALITY_ENUM, description: 'Legacy models only, default medium. Omit for H3 and Muse.' },
-        seconds: { type: 'number', description: 'Muse: 2–10 whole seconds, default 10. Legacy default 5. H3 default 4, range 4–30 or 4–15 at 2K.' },
-        aspect: { type: 'string', description: 'Output aspect ratio, e.g. 16:9. For Muse omit for automatic framing.' },
-        ratio: { type: 'string', enum: ['21:9', '16:9', '4:3', '1:1', '3:4', '9:16', '3:2', '2:3'], description: 'H3 defaults to 9:16. Muse also accepts ratio as an alias for aspect, including 3:2 and 2:3 but excluding 21:9.' },
-        resolution: { type: 'string', enum: ['480p', '720p', '768P', '1080p', '2K'], description: 'Muse uses 720p. H3 defaults to 768P and supports 480p/768P/1080p/2K.' },
+        model: { type: 'string', minLength: 1, default: 'seedance-2.0' },
+        quality: { type: 'string', description: 'Quality tier where supported.' },
+        seconds: { type: 'number', description: 'Requested video duration. Use the bounds and default from wanapis_list_models.' },
+        aspect: { type: 'string', description: 'Output aspect ratio.' },
+        ratio: { type: 'string', description: 'Alias for aspect when supported by the model.' },
+        resolution: { type: 'string', description: 'Resolution from the model capabilities.' },
         fast_mode: { type: 'boolean', description: 'H3 priority mode, default false; doubles the video fee.' },
         context_ir_enabled: { type: 'boolean', description: 'H3 IR, default true; adds a per-request fee.' },
         generate_audio: { type: 'boolean', description: 'Seedance audio toggle. Muse always includes sound, so omit or pass true.' },
@@ -303,10 +292,11 @@ const TOOLS = [
       type: 'object',
       properties: {
         model: { type: 'string' },
-        quality: { type: 'string', enum: [...QUALITY_ENUM, 'xhigh', 'max'], description: 'Image 2.5 native quality (default low); legacy models low/medium/high (default medium); omit for H3.' },
-        resolution: { type: 'string', description: 'Image 2.5: 1k/2k/4k. H3: 480p/768P/1080p/2K. Muse: 720p.' },
-        seconds: { type: 'number', description: 'Video duration in seconds. Muse accepts 2–10 whole seconds and defaults to 10. H3 defaults to 4.' },
-        count: { type: 'integer', minimum: 1, description: 'Number of images, default 1.' },
+        quality: { type: 'string', description: 'Quality tier where supported.' },
+        resolution: { type: 'string', description: 'Resolution from the model capabilities.' },
+        seconds: { type: 'number', description: 'Requested video duration in seconds.' },
+        count: { type: 'integer', minimum: 1, description: 'Number of images where supported.' },
+        generate_audio: { type: 'boolean', description: 'Generate audio where supported.' },
         aspect: { type: 'string' }, size: { type: 'string' }, ratio: { type: 'string' },
         reference_images: { type: 'array', items: { type: 'string' }, description: 'Muse reference images, up to 9. H3 images/frames for the reservation estimate. Image 2.5 references can increase actual usage.' },
         first_frame: { type: 'string' }, last_frame: { type: 'string' },
@@ -323,7 +313,7 @@ const TOOLS = [
   },
   {
     name: 'wanapis_list_models',
-    description: 'List public catalog models with verified MCP adapters, native options and live pricing. Public visibility does not prove your key\'s permissions or operational availability.',
+    description: 'List gateway-published media models, execution support, parameters and live prices.',
     inputSchema: {
       type: 'object',
       properties: { kind: { type: 'string', enum: ['image', 'video', 'all'], default: 'all' } },
@@ -345,8 +335,13 @@ async function loadCatalog() {
   return parseCatalog(await client.pricing());
 }
 
+async function requireH3Workflow() {
+  const resolved = resolveMediaAdapter(await loadCatalog(), 'video', 'minimax-h3');
+  if (resolved.profile !== 'minimax-h3') throw new Error('The gateway does not advertise the H3 workflow');
+}
+
 const server = new Server(
-  { name: 'wanapis-mcp', version: '0.1.5' },
+  { name: 'wanapis-mcp', version: '0.2.0' },
   { capabilities: { tools: {} } }
 );
 
@@ -363,13 +358,10 @@ server.setRequestHandler(CallToolRequestSchema, async (req) => {
 
     if (name === 'wanapis_generate_image') {
       const model = a.model ?? 'gpt-image-2';
-      const body = buildImageBody(model, {
-        prompt: a.prompt,
-        quality: a.quality, resolution: a.resolution, count: a.count, size: a.size,
-        aspect: a.aspect, referenceImages: a.reference_images,
-      });
-      const path = submitPath('image', model);
-      if (IMAGE_MODELS[model]?.async) {
+      const resolved = resolveMediaAdapter(await loadCatalog(), 'image', model);
+      const body = buildCatalogBody(resolved, model, mediaOptions(a));
+      const path = resolved.path;
+      if (resolved.async) {
         const { taskId, raw } = await client.submit(path, body);
         if (!taskId) return fail(`no task_id in response: ${JSON.stringify(raw).slice(0, 300)}`);
         return ok({
@@ -404,13 +396,9 @@ server.setRequestHandler(CallToolRequestSchema, async (req) => {
 
     if (name === 'wanapis_generate_video') {
       const model = a.model ?? 'seedance-2.0';
-      let options = {
-        prompt: a.prompt,
-        quality: a.quality, seconds: a.seconds, resolution: a.resolution,
-        ratio: a.ratio, aspect: a.aspect, imageUrl: a.image_url,
-        fast_mode: a.fast_mode, context_ir_enabled: a.context_ir_enabled,
-      };
-      if (VIDEO_MODELS[model]?.family === 'h3') {
+      const resolved = resolveMediaAdapter(await loadCatalog(), 'video', model);
+      let options = mediaOptions(a);
+      if (resolved.profile === 'minimax-h3') {
         const state = {};
         const referenceImages = await resolveMediaList(a.reference_images, 'image', state);
         const firstFrame = a.first_frame === undefined ? undefined : await resolveMediaValue(a.first_frame, 'image', state);
@@ -435,17 +423,13 @@ server.setRequestHandler(CallToolRequestSchema, async (req) => {
           ...(referenceVideos.length ? { referenceVideos } : {}),
           ...(referenceAudio.length ? { referenceAudio } : {}),
         };
-      } else if (VIDEO_MODELS[model]?.family === 'muse') {
-        options = { ...options, referenceImages: a.reference_images,
-          firstFrame: a.first_frame, lastFrame: a.last_frame, referenceVideos: a.reference_videos, referenceAudio: a.reference_audio,
-          generateAudio: a.generate_audio, returnLastFrame: a.return_last_frame, seed: a.seed };
-      } else if (model.startsWith('seedance-')) {
-        const referenceImages = await resolveSeedanceMediaList(a.reference_images, 'image', model);
-        const referenceVideos = await resolveSeedanceMediaList(a.reference_videos, 'video', model);
-        const referenceAudio = await resolveSeedanceMediaList(a.reference_audio, 'audio', model);
-        const firstFrame = a.first_frame === undefined ? undefined : await resolveSeedanceMediaValue(a.first_frame, 'image', model);
-        const lastFrame = a.last_frame === undefined ? undefined : await resolveSeedanceMediaValue(a.last_frame, 'image', model);
-        const imageUrl = a.image_url === undefined ? undefined : await resolveSeedanceMediaValue(a.image_url, 'image', model);
+      } else if (resolved.profile?.startsWith('seedance-')) {
+        const referenceImages = await resolveSeedanceMediaList(a.reference_images, 'image', resolved.profile);
+        const referenceVideos = await resolveSeedanceMediaList(a.reference_videos, 'video', resolved.profile);
+        const referenceAudio = await resolveSeedanceMediaList(a.reference_audio, 'audio', resolved.profile);
+        const firstFrame = a.first_frame === undefined ? undefined : await resolveSeedanceMediaValue(a.first_frame, 'image', resolved.profile);
+        const lastFrame = a.last_frame === undefined ? undefined : await resolveSeedanceMediaValue(a.last_frame, 'image', resolved.profile);
+        const imageUrl = a.image_url === undefined ? undefined : await resolveSeedanceMediaValue(a.image_url, 'image', resolved.profile);
         options = {
           ...options,
           imageUrl,
@@ -459,13 +443,13 @@ server.setRequestHandler(CallToolRequestSchema, async (req) => {
           ...(a.seed !== undefined ? { seed: a.seed } : {}),
         };
       }
-      const body = buildVideoBody(model, options);
-      const { taskId, raw } = await client.submit(submitPath('video', model), body);
+      const body = buildCatalogBody(resolved, model, options);
+      const { taskId, raw } = await client.submit(resolved.path, body);
       if (!taskId) return fail(`no task_id in response: ${JSON.stringify(raw).slice(0, 300)}`);
       return ok({
         task_id: taskId,
         status: 'submitted',
-        note: VIDEO_MODELS[model]?.family === 'h3'
+        note: resolved.profile === 'minimax-h3'
           ? 'H3 reserves the maximum input allowance before submission; successful usage settles lower and refunds the difference. Reference-video metering may keep billing pending_usage.'
           : 'video usually takes 60-150s',
         next: 'poll wanapis_check_task with kind="video"',
@@ -474,7 +458,8 @@ server.setRequestHandler(CallToolRequestSchema, async (req) => {
 
     if (name === 'wanapis_upload_media') {
       const targetModel = a.model ?? 'minimax-h3';
-      if (targetModel === 'minimax-h3') {
+      const resolved = resolveMediaAdapter(await loadCatalog(), 'video', targetModel);
+      if (resolved.profile === 'minimax-h3') {
         const asset = await client.uploadAsset(a.path, a.media_type, a.binding_asset_id);
         return ok({
           asset_id: asset.id,
@@ -484,9 +469,9 @@ server.setRequestHandler(CallToolRequestSchema, async (req) => {
           note: 'Reuse this asset_id in reference_images/reference_videos/reference_audio. Uploading is free.',
         });
       }
-      if (targetModel.startsWith('seedance-')) {
+      if (resolved.profile?.startsWith('seedance-')) {
         if (a.binding_asset_id) return fail('binding_asset_id is H3-only');
-        const media = await client.uploadTemporaryMedia(a.path, a.media_type, targetModel);
+        const media = await client.uploadTemporaryMedia(a.path, a.media_type, resolved.profile);
         return ok({
           url: media.url,
           media_type: media.media_type,
@@ -499,6 +484,7 @@ server.setRequestHandler(CallToolRequestSchema, async (req) => {
     }
 
     if (name === 'wanapis_regenerate_video') {
+      await requireH3Workflow();
       const state = {};
       const referenceImages = await resolveMediaList(a.reference_images, 'image', state);
       const firstFrame = a.first_frame === undefined ? undefined : await resolveMediaValue(a.first_frame, 'image', state);
@@ -527,6 +513,7 @@ server.setRequestHandler(CallToolRequestSchema, async (req) => {
 
     if (name === 'wanapis_optimize_prompt') {
       const body = buildPromptOptimizationBody({ prompt: a.prompt, seconds: a.seconds, ratio: a.ratio });
+      await requireH3Workflow();
       const { taskId, raw } = await client.submitPromptOptimization(body);
       if (!taskId) return fail(`no task_id in response: ${JSON.stringify(raw).slice(0, 300)}`);
       return ok({
@@ -618,17 +605,7 @@ server.setRequestHandler(CallToolRequestSchema, async (req) => {
     }
 
     if (name === 'wanapis_estimate_cost') {
-      const options = {
-        ...a,
-        imageUrl: a.image_url,
-        referenceImages: a.reference_images,
-        firstFrame: a.first_frame,
-        lastFrame: a.last_frame,
-        referenceVideos: a.reference_videos,
-        referenceAudio: a.reference_audio,
-      };
-      normalizeEstimateOptions(a.model, options);
-      return ok(estimateCost(await loadCatalog(), a.model, options));
+      return ok(estimateCost(await loadCatalog(), a.model, mediaOptions(a)));
     }
 
     if (name === 'wanapis_list_models') {
@@ -636,7 +613,7 @@ server.setRequestHandler(CallToolRequestSchema, async (req) => {
       return ok({
         models: listCatalogModels(catalog, a.kind ?? 'all'), pricing_version: catalog.pricing_version,
         group_ratio: catalog.group_ratio,
-        note: 'Public catalog intersected with verified adapters; key permissions and channel availability are checked by the gateway when submitting.',
+        note: 'Use generatable models. The gateway checks key permissions and channel availability at submission.',
       });
     }
 

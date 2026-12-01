@@ -455,16 +455,293 @@ function modelCapabilities(model) {
   return { quality: LEGACY_QUALITIES, defaults: { quality: 'medium', ...(video ? { seconds: 5 } : {}) } };
 }
 
+// Source: src/media-contract.js
+
+// Catalog data selects from these native fields and local routes; it cannot define a
+// request URL, authentication, executable code, body template, or arbitrary mapping.
+const MEDIA_ROUTES = {
+  'video-task': '/v1/video/generations', 'image-task': '/v1/images/tasks', 'image-sync': '/v1/images/generations',
+};
+const MEDIA_FIELDS = {
+  seconds: ['integer', 'seconds', 'duration'], resolution: ['enum', 'resolution'],
+  aspect: ['enum', 'aspect_ratio', 'ratio', 'size'], quality: ['enum', 'quality', 'mode'],
+  count: ['integer', 'n'], reference_images: ['images', 'image_urls', 'reference_images'],
+  generate_audio: ['boolean', 'generate_audio', 'audio'],
+};
+const MEDIA_INPUTS = {
+  seconds: 'seconds', quality: 'quality', resolution: 'resolution', count: 'count', aspect: 'aspect',
+  size: 'aspect', ratio: 'aspect', imageUrl: 'reference_images', referenceImages: 'reference_images', generateAudio: 'generate_audio',
+};
+const MEDIA_IMAGE_MAX = 16;
+const MEDIA_BYTE_MAX = 32 * 1024 * 1024;
+const mediaOwn = (obj, key) => obj != null && Object.hasOwn(obj, key);
+const mediaRecord = (obj) => obj !== null && typeof obj === 'object' && [null, Object.prototype].includes(Object.getPrototypeOf(obj));
+const mediaKind = (kind) => kind === 'video' || kind === 'image';
+const mediaInteger = (n, min, max) => Number.isSafeInteger(n) && n >= min && n <= max;
+const mediaToken = (s) => typeof s === 'string' && /^[A-Za-z0-9][A-Za-z0-9_.:+-]{0,63}$/.test(s) && !mediaOwn(Object.prototype, s) && s !== 'prototype';
+
+function mediaRequire(ok) {
+  if (!ok) throw new Error('upgrade-required: unsupported or invalid media capability descriptor');
+}
+function mediaKeys(obj, allowed) {
+  mediaRequire(mediaRecord(obj) && Object.keys(obj).every((key) => allowed.includes(key)));
+}
+function mediaParameter(name, p) {
+  mediaRequire(mediaRecord(p) && mediaOwn(MEDIA_FIELDS, name));
+  const [type, ...fields] = MEDIA_FIELDS[name];
+  mediaRequire(mediaOwn(p, 'type') && p.type === type && mediaOwn(p, 'field') && fields.includes(p.field));
+  const keys = ['type', 'field'];
+  const spec = { type, field: p.field };
+  if (type === 'integer' || type === 'images') {
+    keys.push('min', 'max');
+    const low = type === 'images' ? 0 : 1;
+    const high = name === 'seconds' ? 600 : MEDIA_IMAGE_MAX;
+    spec.min = mediaOwn(p, 'min') ? p.min : low;
+    spec.max = mediaOwn(p, 'max') ? p.max : high;
+    mediaRequire(mediaInteger(spec.min, low, high) && mediaInteger(spec.max, Math.max(1, spec.min), high));
+    if (type === 'images') {
+      keys.push('max_bytes');
+      spec.max_bytes = mediaOwn(p, 'max_bytes') ? p.max_bytes : MEDIA_BYTE_MAX;
+      mediaRequire(mediaInteger(spec.max_bytes, 1, MEDIA_BYTE_MAX));
+    }
+  }
+  if (type === 'enum' || (type === 'boolean' && mediaOwn(p, 'values'))) {
+    keys.push('values');
+    mediaRequire(mediaOwn(p, 'values') && Array.isArray(p.values) && p.values.length > 0 && p.values.length <= (type === 'enum' ? 64 : 2));
+    spec.values = [...p.values];
+    mediaRequire(spec.values.every((v) => type === 'enum' ? mediaToken(v) : typeof v === 'boolean') && new Set(spec.values).size === spec.values.length);
+  }
+  if (type !== 'images') {
+    keys.push('default');
+    if (mediaOwn(p, 'default')) {
+      mediaRequire(type === 'integer' ? mediaInteger(p.default, spec.min, spec.max) :
+        type === 'enum' ? spec.values.includes(p.default) : typeof p.default === 'boolean' && (!spec.values || spec.values.includes(p.default)));
+      spec.default = p.default;
+    }
+  }
+  mediaKeys(p, keys);
+  return spec;
+}
+
+function mediaBuiltin(model, kind, profile) {
+  mediaRequire(typeof profile === 'string' && mediaOwn(kind === 'image' ? IMAGE_MODELS : VIDEO_MODELS, profile));
+  const path = submitPath(kind, profile);
+  return { model, kind, adapter: 'builtin', profile, path, async: path !== MEDIA_ROUTES['image-sync'] };
+}
+
+function resolveMediaAdapter(catalog, kind, model) {
+  if (!mediaKind(kind)) throw new Error('kind must be image or video');
+  const entry = catalog.entries.get(model);
+  if (!entry) throw new Error(`Model is absent from the public pricing catalog: ${model}`);
+  if (!mediaOwn(catalog, 'media_capability_version')) {
+    if (!mediaOwn(kind === 'image' ? IMAGE_MODELS : VIDEO_MODELS, model)) throw new Error(`No verified ${kind} adapter for ${model}`);
+    return mediaBuiltin(model, kind, model);
+  }
+  if (!mediaOwn(entry, 'media_capabilities') || entry.media_capabilities === null) throw new Error(`No published media capability for ${model}`);
+  mediaRequire(catalog.media_capability_version === 1);
+  const cap = entry.media_capabilities;
+  mediaRequire(mediaRecord(cap) && ['version', 'kind', 'adapter'].every((key) => mediaOwn(cap, key)) && cap.version === 1 && mediaKind(cap.kind));
+  if (cap.kind !== kind) throw new Error(`Not a ${kind} model: ${model}`);
+  if (cap.adapter === 'builtin') {
+    mediaKeys(cap, ['version', 'kind', 'adapter', 'profile']);
+    mediaRequire(mediaOwn(cap, 'profile'));
+    return mediaBuiltin(model, kind, cap.profile);
+  }
+  mediaKeys(cap, ['version', 'kind', 'adapter', 'billing', 'parameters']);
+  mediaRequire(kind === 'video' ? cap.adapter === 'video-task' && cap.billing === 'per_second' :
+    ['image-task', 'image-sync'].includes(cap.adapter) && ['per_image', 'image_tiers'].includes(cap.billing));
+  mediaRequire(mediaOwn(cap, 'billing') && mediaOwn(cap, 'parameters') && mediaRecord(cap.parameters));
+  const parameters = {};
+  for (const name of Object.keys(cap.parameters)) {
+    mediaRequire(kind === 'image' ? !['seconds', 'generate_audio'].includes(name) : name !== 'count');
+    parameters[name] = mediaParameter(name, cap.parameters[name]);
+  }
+  mediaRequire(cap.billing !== 'per_second' || mediaOwn(parameters, 'seconds'));
+  return { model, kind, adapter: cap.adapter, billing: cap.billing, parameters, entry,
+    path: MEDIA_ROUTES[cap.adapter], async: cap.adapter !== 'image-sync' };
+}
+
+function genericReferences(refs, spec) {
+  if (!Array.isArray(refs) || !mediaInteger(refs.length, spec.min, spec.max)) {
+    throw new Error(`reference_images must contain ${spec.min}–${spec.max} images`);
+  }
+  const out = [];
+  let remaining = spec.max_bytes;
+  for (const ref of refs) {
+    if (typeof ref !== 'string' || !ref.length) throw new Error('Invalid reference image');
+    if (/^https?:\/\//i.test(ref)) {
+      let url;
+      if (ref.length <= 8192 && !/[\s\\]/.test(ref)) { try { url = new URL(ref); } catch {} }
+      if (!url?.hostname || url.username || url.password) throw new Error('Invalid reference image URL');
+    } else {
+      // Bound input before copying or decoding it. Base64 length determines decoded size.
+      const limit = Math.ceil(remaining / 3) * 4;
+      if (ref.length > limit + Math.ceil(limit / 32) + 128) throw new Error('Reference images exceed byte limit');
+      const data = ref.replace(/^data:image\/[\w.+-]{1,64};base64,/i, '').replace(/[\r\n]/g, '');
+      if (data.length > limit) throw new Error('Reference images exceed byte limit');
+      if (!/^[A-Za-z0-9+/]+={0,2}$/.test(data) || data.replace(/=+$/, '').length % 4 === 1 || (data.endsWith('=') && data.length % 4 !== 0)) {
+        throw new Error('reference_images must be HTTP(S) URLs or base64 image data');
+      }
+      remaining -= Buffer.byteLength(data, 'base64');
+      if (remaining < 0) throw new Error('Reference images exceed byte limit');
+    }
+    out.push(ref);
+  }
+  return out;
+}
+
+/** Uses semantic names in the result, independently of the gateway's native field spelling. */
+function normalizeCatalogOptions(resolved, options = {}) {
+  if (!mediaRecord(options)) throw new Error('Media options must be a plain object');
+  const { parameters } = resolved;
+  const settings = {};
+  for (const [option, raw] of Object.entries(options)) {
+    if (raw === undefined || option === 'prompt') continue;
+    if (!mediaOwn(MEDIA_INPUTS, option) || !mediaOwn(parameters, MEDIA_INPUTS[option])) throw new Error(`${option} is not supported for ${resolved.model}`);
+    // Some clients always include the multi-image option as []. It does not compete
+    // with the single image_url alias, irrespective of the object's property order.
+    if (option === 'referenceImages' && Array.isArray(raw) && raw.length === 0 && mediaOwn(options, 'imageUrl') && options.imageUrl !== undefined) continue;
+    const name = MEDIA_INPUTS[option];
+    const value = option === 'imageUrl' ? [raw] : raw;
+    if (mediaOwn(settings, name) && settings[name] !== value) throw new Error(`Conflicting options for ${name}`);
+    settings[name] = value;
+  }
+  for (const [name, p] of Object.entries(parameters)) {
+    const value = mediaOwn(settings, name) ? settings[name] : (mediaOwn(p, 'default') ? p.default : undefined);
+    if (value === undefined) {
+      if (p.type === 'images' && p.min > 0) throw new Error(`reference_images requires at least ${p.min} images`);
+      continue;
+    }
+    if (p.type === 'integer' && !mediaInteger(value, p.min, p.max)) throw new Error(`${name} must be an integer from ${p.min} to ${p.max}`);
+    if (p.type === 'boolean' && typeof value !== 'boolean') throw new Error(`${name} must be a boolean`);
+    if (p.values && !p.values.includes(value)) throw new Error(`${name} must be one of ${p.values.join(', ')}`);
+    settings[name] = p.type === 'images' ? genericReferences(value, p) : value;
+  }
+  return settings;
+}
+
+// Exact decimal arithmetic for retail rates (one half-up rounding at 500000 quota/CNY).
+function mediaDecimal(value) {
+  if (typeof value === 'object') return value;
+  const [mantissa, exponent = '0'] = String(value).split(/e/i);
+  const [whole, fraction = ''] = mantissa.split('.');
+  const scale = fraction.length - Number(exponent);
+  const units = BigInt(whole + fraction);
+  return scale >= 0 ? { units, scale } : { units: units * 10n ** BigInt(-scale), scale: 0 };
+}
+function product(...values) {
+  return values.map(mediaDecimal).reduce((a, b) => ({ units: a.units * b.units, scale: a.scale + b.scale }), { units: 1n, scale: 0 });
+}
+function sum(a, b) {
+  a = mediaDecimal(a); b = mediaDecimal(b);
+  const scale = Math.max(a.scale, b.scale);
+  return { units: a.units * 10n ** BigInt(scale - a.scale) + b.units * 10n ** BigInt(scale - b.scale), scale };
+}
+function mediaQuoteQuota(...factors) {
+  const { units, scale } = product(...factors, 500000);
+  const denominator = 10n ** BigInt(scale);
+  const rounded = (2n * units + denominator) / (2n * denominator);
+  return units >= 0n && rounded <= BigInt(Number.MAX_SAFE_INTEGER) ? Number(rounded) : null;
+}
+const mediaRate = (v) => typeof v === 'number' && Number.isFinite(v) && v > 0;
+function mediaTier(table, tier, wildcard = false) {
+  if (!mediaRecord(table)) return undefined;
+  if (tier !== undefined && mediaOwn(table, tier)) return table[tier];
+  if (wildcard) {
+    for (const key of ['default', '*']) if (mediaOwn(table, key)) return table[key];
+  }
+}
+
+// Go publishes resolution keys in image_pricing uppercased. Prefer the exact key if supplied.
+function mediaImageRate(table, resolution) {
+  if (resolution === undefined) return undefined;
+  const tier = mediaOwn(table, resolution) ? resolution : resolution.toUpperCase();
+  return mediaTier(table, tier);
+}
+
+/** All generic submits and estimates check the exact selected price on the same catalog row. */
+function catalogQuote(resolved, settings, groupRatio) {
+  const { entry, billing, parameters } = resolved;
+  let factors, breakdown, basis;
+  if (billing === 'per_second') {
+    const rate = mediaTier(entry.video_pricing, settings.resolution, true);
+    if (!mediaRate(rate) || !settings.seconds) return null;
+    if (!settings.resolution && Object.keys(entry.video_pricing).some((k) => k !== '*' && k !== 'default')) return null;
+    factors = [rate, settings.seconds]; breakdown = { price_per_second: rate, seconds: settings.seconds };
+    basis = `${rate}/s × ${settings.seconds}s`;
+  } else {
+    const count = parameters.count ? settings.count : 1;
+    if (!count) return null;
+    const table = entry.image_tier_ratios;
+    const tierKeys = mediaRecord(table) ? Object.keys(table) : [];
+    if (mediaOwn(entry, 'image_tier_ratios') && (!mediaRecord(table) || tierKeys.length > 128 || tierKeys.some((key) => {
+      const match = /^(quality|resolution):(.+)$/.exec(key);
+      return !match || !mediaToken(match[2]) || !mediaRate(table[key]);
+    }))) return null;
+    if (billing === 'per_image') {
+      // A flat per-image contract cannot account for non-unit async quality/resolution multipliers.
+      if (tierKeys.some((key) => table[key] !== 1)) return null;
+      const rate = mediaOwn(entry, 'image_pricing') ? mediaImageRate(entry.image_pricing, settings.resolution) : entry.model_price;
+      if (!mediaRate(rate)) return null;
+      factors = [rate, count]; breakdown = { price_per_image: rate, count }; basis = `${rate} × ${count} images`;
+    } else {
+      if (!tierKeys.length || !mediaRate(entry.model_price)) return null;
+      // Go omits implicit low/1k multipliers, but an explicit price always wins.
+      const ratio = (name, base) => {
+        if (!parameters[name]) return tierKeys.some((key) => key.startsWith(`${name}:`)) ? undefined : 1;
+        const value = settings[name];
+        if (value === undefined) return undefined;
+        const key = `${name}:${value}`;
+        return mediaOwn(table, key) ? table[key] : (value === base ? 1 : undefined);
+      };
+      const quality = ratio('quality', 'low'), resolution = ratio('resolution', '1k');
+      if (!mediaRate(quality) || !mediaRate(resolution)) return null;
+      if (mediaOwn(entry, 'image_pricing')) {
+        // This second table is an absolute price per resolution, before quality. Both views
+        // must cover and agree on the selected tier; allow only float serialization noise.
+        const rate = mediaImageRate(entry.image_pricing, settings.resolution);
+        const expected = entry.model_price * resolution;
+        if (!mediaRate(rate) || !mediaRate(expected) || Math.abs(rate - expected) > Number.EPSILON * Math.max(rate, expected)) return null;
+      }
+      factors = [entry.model_price, quality, resolution, count];
+      breakdown = { base_image_price: entry.model_price, quality_multiplier: quality, resolution_multiplier: resolution, count };
+      basis = `${entry.model_price} × quality ${quality} × resolution ${resolution} × ${count} images`;
+    }
+  }
+  const quota = mediaQuoteQuota(...factors, groupRatio);
+  if (quota === null) return null;
+  return { estimated_quota: quota, estimate: quota / 500000, basis: `${basis} × group ${groupRatio}`, breakdown,
+    estimate_kind: billing === 'image_tiers' ? 'tier_precharge' : 'specification_budget' };
+}
+
+function buildCatalogBody(resolved, model, options = {}) {
+  if (model !== resolved.model) throw new Error('Model does not match the resolved media adapter');
+  if (!mediaRecord(options) || typeof options.prompt !== 'string' || !options.prompt.trim()) throw new Error('prompt must be a non-empty string');
+  if (resolved.adapter === 'builtin') {
+    const build = resolved.kind === 'image' ? buildImageBody : buildVideoBody;
+    return { ...build(resolved.profile, options), model };
+  }
+  const settings = normalizeCatalogOptions(resolved, options);
+  if (!catalogQuote(resolved, settings, 1)) throw new Error('Cannot submit: selected media price is missing or invalid');
+  const body = { model, prompt: options.prompt };
+  for (const [semantic, value] of Object.entries(settings)) {
+    body[resolved.parameters[semantic].field] = value;
+  }
+  return body;
+}
+
 // Source: src/catalog.js
 
-/** Keep routing metadata without treating anonymous visibility as token permission. */
+/** The marker's *presence* is authoritative: malformed/new versions never fall back to local adapters. */
 function parseCatalog(payload) {
-  if (!payload || payload.success === false || !Array.isArray(payload.data)) {
+  if (!payload || ![null, Object.prototype].includes(Object.getPrototypeOf(payload)) || payload.success === false ||
+      !Object.hasOwn(payload, 'data') || !Array.isArray(payload.data) || payload.data.length > 20000) {
     throw new Error('Invalid pricing catalog: expected a successful data array');
   }
   const entries = new Map();
   for (const row of payload.data) {
-    if (!row || typeof row !== 'object' || typeof row.model_name !== 'string' || !row.model_name) {
+    if (!row || ![null, Object.prototype].includes(Object.getPrototypeOf(row)) || !Object.hasOwn(row, 'model_name') ||
+        typeof row.model_name !== 'string' || !row.model_name.trim() || row.model_name.length > 512 || /[\x00-\x1f\x7f]/.test(row.model_name)) {
       throw new Error('Invalid pricing catalog model entry');
     }
     if (entries.has(row.model_name)) throw new Error(`Ambiguous pricing catalog entry: ${row.model_name}`);
@@ -472,27 +749,46 @@ function parseCatalog(payload) {
   }
   return {
     entries, pricing_version: payload.pricing_version ?? null,
+    ...(Object.hasOwn(payload, 'media_capability_version') ? { media_capability_version: payload.media_capability_version } : {}),
     group_ratio: payload.group_ratio ?? {}, usable_group: payload.usable_group ?? {},
     auto_groups: payload.auto_groups ?? [],
+  };
+}
+
+function catalogRow(id, kind, entry, resolved) {
+  const spec = resolved?.profile ? (kind === 'image' ? IMAGE_MODELS : VIDEO_MODELS)[resolved.profile] : null;
+  const capabilities = spec ? modelCapabilities(resolved.profile) : resolved ? {
+    parameters: resolved.parameters, billing: resolved.billing,
+    defaults: Object.fromEntries(Object.entries(resolved.parameters).filter(([, p]) => Object.hasOwn(p, 'default')).map(([k, p]) => [k, p.default])),
+  } : null;
+  return {
+    model: id, kind, generatable: Boolean(resolved), status: resolved ? 'supported' : 'upgrade-required',
+    adapter: resolved?.adapter ?? null, note: spec?.note ?? (resolved ? 'Uses the gateway media descriptor.' : 'Upgrade required: unsupported or invalid media descriptor.'),
+    price: entry.model_price ?? null, tiers: entry.video_pricing ?? entry.image_pricing ?? null,
+    image_tier_ratios: entry.image_tier_ratios ?? null, video_pricing_meta: entry.video_pricing_meta ?? null,
+    video_input_meta: entry.video_input_meta ?? null, enable_groups: entry.enable_groups ?? [], capabilities,
   };
 }
 
 function listCatalogModels(catalog, kind = 'all') {
   if (!['image', 'video', 'all'].includes(kind)) throw new Error('kind must be image, video or all');
   const rows = [];
-  for (const [models, k] of [[VIDEO_MODELS, 'video'], [IMAGE_MODELS, 'image']]) {
-    if (kind !== 'all' && kind !== k) continue;
-    for (const [id, spec] of Object.entries(models)) {
-      const entry = catalog.entries.get(id);
-      if (!entry) continue;
-      rows.push({
-        model: id, kind: k, note: spec.note, price: entry.model_price ?? null,
-        tiers: entry.video_pricing ?? entry.image_pricing ?? null,
-        image_tier_ratios: entry.image_tier_ratios ?? null,
-        video_pricing_meta: entry.video_pricing_meta ?? null,
-        video_input_meta: entry.video_input_meta ?? null,
-        enable_groups: entry.enable_groups ?? [], capabilities: modelCapabilities(id),
-      });
+  if (Object.hasOwn(catalog, 'media_capability_version')) {
+    for (const [id, entry] of catalog.entries) {
+      if (!Object.hasOwn(entry, 'media_capabilities') || entry.media_capabilities === null) continue;
+      const k = ['image', 'video'].includes(entry.media_capabilities?.kind) ? entry.media_capabilities.kind : 'unknown';
+      if (kind !== 'all' && kind !== k) continue;
+      let resolved;
+      try { resolved = resolveMediaAdapter(catalog, k, id); } catch { /* Advertised, not executable by this client. */ }
+      rows.push(catalogRow(id, k, entry, resolved));
+    }
+  } else {
+    for (const [models, k] of [[VIDEO_MODELS, 'video'], [IMAGE_MODELS, 'image']]) {
+      if (kind !== 'all' && kind !== k) continue;
+      for (const id of Object.keys(models)) {
+        const entry = catalog.entries.get(id);
+        if (entry) rows.push(catalogRow(id, k, entry, resolveMediaAdapter(catalog, k, id)));
+      }
     }
   }
   return rows;
@@ -526,42 +822,33 @@ function normalizeEstimateOptions(model, options = {}) {
   return { settings, groupRatio };
 }
 
+// Never echo prompts, reference URLs, data URIs, local filenames or asset IDs in a quote, even on failure.
+function estimateSettings(settings) {
+  const out = {};
+  for (const key of ['seconds', 'count', 'resolution', 'quality', 'aspect', 'ratio', 'size', 'fast_mode', 'context_ir_enabled', 'generate_audio', 'generateAudio', 'returnLastFrame', 'seed', 'reference_image_count']) {
+    if (Object.hasOwn(settings, key) && ['string', 'number', 'boolean'].includes(typeof settings[key])) out[key] = settings[key];
+  }
+  const images = settings.referenceImages ?? settings.reference_images;
+  const frames = Number(Boolean(settings.firstFrame)) + Number(Boolean(settings.lastFrame)) + Number(Boolean(settings.imageUrl));
+  if (images || frames) out.reference_image_count = (images?.length ?? 0) + frames;
+  if (settings.referenceVideos) out.reference_video_count = settings.referenceVideos.length;
+  if (settings.referenceAudio) out.reference_audio_count = settings.referenceAudio.length;
+  return out;
+}
+
 function unavailable(model, groupRatio, note, settings) {
   return { model, estimate: null, currency: 'CNY', group_ratio: groupRatio,
-    group_ratio_source: 'user_assumption', settings, note };
-}
-
-// Decimal retail prices must round once, half-up, at the gateway's quota precision.
-function decimal(value) {
-  if (typeof value === 'object') return value;
-  const [mantissa, exponent = '0'] = String(value).split(/e/i);
-  const [whole, fraction = ''] = mantissa.split('.');
-  const scale = fraction.length - Number(exponent);
-  const units = BigInt(whole + fraction);
-  return scale >= 0 ? { units, scale } : { units: units * 10n ** BigInt(-scale), scale: 0 };
-}
-
-function product(...values) {
-  return values.map(decimal).reduce((a, b) => ({ units: a.units * b.units, scale: a.scale + b.scale }), { units: 1n, scale: 0 });
-}
-
-function sum(a, b) {
-  a = decimal(a); b = decimal(b);
-  const scale = Math.max(a.scale, b.scale);
-  return { units: a.units * 10n ** BigInt(scale - a.scale) + b.units * 10n ** BigInt(scale - b.scale), scale };
+    group_ratio_source: 'user_assumption', settings: estimateSettings(settings), note };
 }
 
 function quoted(model, rawAmount, groupRatio, details) {
-  const amount = product(rawAmount, groupRatio, QUOTA_PER_CNY);
-  const denominator = 10n ** BigInt(amount.scale);
-  const rounded = amount.units / denominator + (amount.units % denominator * 2n >= denominator ? 1n : 0n);
-  if (rounded < 0n || rounded > BigInt(Number.MAX_SAFE_INTEGER)) {
+  const quota = mediaQuoteQuota(rawAmount, groupRatio);
+  if (quota === null) {
     return unavailable(model, groupRatio, 'Price calculation is outside the supported numeric range', details.settings);
   }
-  const quota = Number(rounded);
   return { model, estimate: quota / QUOTA_PER_CNY, estimated_quota: quota,
     currency: 'CNY', group_ratio: groupRatio, group_ratio_source: 'user_assumption',
-    ...details };
+    ...details, settings: estimateSettings(details.settings) };
 }
 
 function legacyPrice(model, entry, { quality, seconds, count }) {
@@ -586,14 +873,45 @@ function legacyPrice(model, entry, { quality, seconds, count }) {
 }
 
 function estimateCost(catalog, model, options = {}) {
-  const { settings, groupRatio } = normalizeEstimateOptions(model, options);
+  if (options === null || typeof options !== 'object' || ![null, Object.prototype].includes(Object.getPrototypeOf(options))) throw new Error('Media options must be a plain object');
+  const { group_ratio: groupRatio = 1, ...inputs } = options;
+  if (!finiteRate(groupRatio)) throw new Error('group_ratio must be a finite non-negative number');
   const entry = catalog.entries.get(model);
-  if (!entry) return unavailable(model, groupRatio, 'Model is absent from the public pricing catalog', settings);
-  if (IMAGE_MODELS[model]?.family === 'gptimage25') {
+  if (!entry) return unavailable(model, groupRatio, 'Model is absent from the public pricing catalog', {});
+  const modern = Object.hasOwn(catalog, 'media_capability_version');
+  let profile = model, settings, kind;
+  if (modern) {
+    let resolved;
+    try {
+      kind = entry.media_capabilities?.kind;
+      if (!Object.hasOwn(entry, 'media_capabilities') || entry.media_capabilities === null) return unavailable(model, groupRatio, 'No published media capability', {});
+      if (!['video', 'image'].includes(kind)) return unavailable(model, groupRatio, 'upgrade-required: unknown media kind', {});
+      resolved = resolveMediaAdapter(catalog, kind, model);
+    } catch (e) { return unavailable(model, groupRatio, e.message, {}); }
+    if (resolved.adapter !== 'builtin') {
+      settings = normalizeCatalogOptions(resolved, inputs);
+      const quote = catalogQuote(resolved, settings, groupRatio);
+      if (!quote) return unavailable(model, groupRatio, 'Selected media pricing or billing defaults are missing or invalid', settings);
+      return { model, ...quote, settings: estimateSettings(settings), currency: 'CNY', group_ratio: groupRatio,
+        group_ratio_source: 'user_assumption', pricing_version: catalog.pricing_version,
+        note: resolved.billing === 'image_tiers' ? `${PRICE_NOTE} Tier precharge only; actual usage can change the final charge.` : PRICE_NOTE };
+    }
+    profile = resolved.profile;
+    settings = (kind === 'image' ? normalizeImageOptions : normalizeVideoOptions)(profile, inputs);
+  } else if (VIDEO_MODELS[profile]?.family === 'seedance_flash' && inputs.referenceVideos !== undefined) {
+    settings = normalizeVideoOptions(profile, inputs);
+  } else {
+    settings = normalizeEstimateOptions(profile, options).settings;
+  }
+  if (VIDEO_MODELS[profile]?.family === 'seedance_flash' && settings.referenceVideos?.length) {
+    return unavailable(model, groupRatio, 'Seedance Flash reference-video input pricing and reservation cannot be determined from the output rates', settings);
+  }
+  if (IMAGE_MODELS[profile]?.family === 'gptimage25') {
     const ratios = entry.image_tier_ratios;
-    const quality = settings.quality === 'low' ? 1 : ratios?.[`quality:${settings.quality}`];
-    const resolution = settings.resolution === '1k' ? 1 : ratios?.[`resolution:${settings.resolution}`];
-    if (![entry.model_price, quality, resolution].every(finiteRate)) {
+    const multiplier = (key, base) => ratios && Object.hasOwn(ratios, key) ? ratios[key] : (base ? 1 : undefined);
+    const quality = multiplier(`quality:${settings.quality}`, settings.quality === 'low');
+    const resolution = multiplier(`resolution:${settings.resolution}`, settings.resolution === '1k');
+    if (!ratios || !Object.keys(ratios).length || ![entry.model_price, quality, resolution].every((v) => finiteRate(v) && v > 0)) {
       return unavailable(model, groupRatio, 'Image tier pricing is missing or invalid', settings);
     }
     return quoted(model, product(entry.model_price, quality, resolution, settings.count), groupRatio, {
@@ -603,7 +921,7 @@ function estimateCost(catalog, model, options = {}) {
       note: `${PRICE_NOTE} Image tasks settle on actual usage; references, dimensions and prompt content can increase the charge beyond this tier precharge.`,
     });
   }
-  if (VIDEO_MODELS[model]?.family === 'muse') {
+  if (VIDEO_MODELS[profile]?.family === 'muse') {
     const rate = entry.video_pricing?.[settings.resolution];
     if (!finiteRate(rate) || rate === 0) return unavailable(model, groupRatio, 'Muse 720p per-second pricing is missing or invalid', settings);
     return quoted(model, product(rate, settings.seconds), groupRatio, {
@@ -611,7 +929,7 @@ function estimateCost(catalog, model, options = {}) {
       estimate_kind: 'specification_budget', breakdown: { price_per_second: rate, seconds: settings.seconds }, note: PRICE_NOTE,
     });
   }
-  if (VIDEO_MODELS[model]?.family === 'h3') {
+  if (VIDEO_MODELS[profile]?.family === 'h3') {
     const meta = entry.video_pricing_meta;
     const rate = entry.video_pricing?.[settings.resolution];
     if (!meta || typeof meta.version !== 'string' || !Array.isArray(meta.resolutions) || !meta.resolutions.includes(settings.resolution) ||
@@ -666,7 +984,8 @@ function estimateCost(catalog, model, options = {}) {
       const videoFee = video;
       const referenceFee = referenceRate * referenceSeconds * long * fast;
       const imageFee = extraImages > 0 ? extraPrice * extraImages * long * fast : 0;
-      const amount = sum(sum(videoFee, referenceFee), sum(imageFee, ir));
+      const mediaFees = sum(product(referenceRate, referenceSeconds), product(extraImages, extraImages ? extraPrice : 0));
+      const amount = sum(product(sum(product(rate, settings.seconds), mediaFees), long, fast), ir);
       return quoted(model, amount, groupRatio, {
         basis: `(${rate}/s × ${settings.seconds}s + ref ${referenceRate}/s × reserved ${referenceSeconds}s + extra img ${extraPrice} × ${extraImages}) × long ${long} × fast ${fast} + IR ${ir}; × group ${groupRatio}`,
         estimate_kind: 'reservation_upper_bound', pricing_version: meta.version, settings,
@@ -683,11 +1002,34 @@ function estimateCost(catalog, model, options = {}) {
       note: PRICE_NOTE,
     });
   }
+  if (modern) {
+    // Legacy profiles still translate quality locally. Price the native tier actually sent;
+    // do not pick the first available rate or confuse a per-call base with a per-second rate.
+    const spec = kind === 'image' ? IMAGE_MODELS[profile] : VIDEO_MODELS[profile];
+    const tier = QUALITY[spec.family]?.[settings.quality];
+    const table = kind === 'image' ? entry.image_pricing : entry.video_pricing;
+    let rate = entry.model_price, units = 1;
+    if (table !== undefined || (kind === 'video' && spec.billing === 'per-second')) {
+      const keys = kind === 'video' ? [tier, 'default', '*'] : [tier];
+      const selected = keys.find((key) => key !== undefined && table && Object.hasOwn(table, key));
+      rate = selected === undefined ? undefined : table[selected];
+      if (kind === 'video') units = settings.seconds;
+    } else if (kind === 'image' && Object.hasOwn(entry, 'image_tier_ratios')) {
+      const ratios = entry.image_tier_ratios;
+      const key = `resolution:${tier?.toLowerCase()}`;
+      const r = ratios && Object.hasOwn(ratios, key) ? ratios[key] : tier === '1K' ? 1 : undefined;
+      if (!ratios || !Object.keys(ratios).length || !finiteRate(r) || r <= 0) rate = undefined;
+      else units = r;
+    }
+    if (!finiteRate(rate) || rate <= 0 || !finiteRate(units) || units <= 0) return unavailable(model, groupRatio, 'Selected native tier pricing is missing or invalid', settings);
+    return quoted(model, product(rate, units), groupRatio, { settings, basis: `${rate} × ${units} × group ${groupRatio}`,
+      estimate_kind: 'specification_budget', pricing_version: catalog.pricing_version, note: PRICE_NOTE });
+  }
   const price = legacyPrice(model, entry, settings);
   if (!price) return unavailable(model, groupRatio, 'No price configured for this model', settings);
   // Preserve the legacy four-decimal display while identifying it as a budget.
   return { model, estimate: Number((price.amount * groupRatio).toFixed(4)), currency: 'CNY',
-    basis: `${price.basis} × group ${groupRatio}`, settings, group_ratio: groupRatio,
+    basis: `${price.basis} × group ${groupRatio}`, settings: estimateSettings(settings), group_ratio: groupRatio,
     group_ratio_source: 'user_assumption', estimate_kind: 'budget', pricing_version: catalog.pricing_version, note: PRICE_NOTE };
 }
 
@@ -755,6 +1097,11 @@ const DONE_BAD = new Set(['failed', 'failure', 'error']);
 
 async function loadCatalog() {
   return parseCatalog(await api('/api/pricing', { timeoutMs: 30000, authenticated: false }));
+}
+
+async function requireH3Workflow() {
+  const resolved = resolveMediaAdapter(await loadCatalog(), 'video', 'minimax-h3');
+  if (resolved.profile !== 'minimax-h3') throw new Error('网关未声明 H3 工作流');
 }
 
 // ── 任务轮询 ───────────────────────────────────────────────────
@@ -984,6 +1331,7 @@ const HELP = `WanAPIs 生图/生视频 CLI
       查已提交的任务(轮询中断后用它接回来)。
 
   models [--kind video|image]
+      从网关读取可用模型、参数与默认值。使用 generatable=true 的条目。
 
 环境变量: WANAPIS_API_KEY(必需)、WANAPIS_BASE_URL(可选)
 
@@ -1005,7 +1353,6 @@ async function main() {
     if (!flags.model) die('需要 --model');
     const options = flagOptions(flags);
     if (flags['group-ratio'] !== undefined) options.group_ratio = numericFlag(flags['group-ratio'], 'group-ratio');
-    normalizeEstimateOptions(flags.model, options);
     const result = estimateCost(await loadCatalog(), flags.model, options);
     console.log(JSON.stringify({ ...result, estimateCny: result.estimate }, null, 2));
     return;
@@ -1016,13 +1363,12 @@ async function main() {
     const prompt = positional.join(' ');
     if (!prompt) die('需要提示词');
     const model = flags.model ?? 'gpt-image-2';
-    const body = buildImageBody(model, { prompt, ...flagOptions(flags) });
-    const isAsync = IMAGE_MODELS[model]?.async;
-    const path_ = isAsync ? '/v1/images/tasks' : '/v1/images/generations';
+    const resolved = resolveMediaAdapter(await loadCatalog(), 'image', model);
+    const body = buildCatalogBody(resolved, model, { prompt, ...flagOptions(flags) });
     process.stderr.write(`提交 ${model}…(生图通常 25 秒~5 分钟)\n`);
-    const res = await api(path_, { method: 'POST', body });
+    const res = await api(resolved.path, { method: 'POST', body });
 
-    if (isAsync) {
+    if (resolved.async) {
       const taskId = res?.task_id ?? (Array.isArray(res?.data) ? res.data[0]?.task_id : res?.data?.task_id);
       if (!taskId) die(`响应里没有 task_id: ${JSON.stringify(res).slice(0, 200)}`);
       const { d } = await pollTask('image', taskId);
@@ -1042,7 +1388,8 @@ async function main() {
     if (!prompt) die('需要提示词');
     const model = flags.model ?? 'seedance-2.0-mini';
     let options = flagOptions(flags);
-    if (VIDEO_MODELS[model]?.family === 'h3') {
+    const resolved = resolveMediaAdapter(await loadCatalog(), 'video', model);
+    if (resolved.profile === 'minimax-h3') {
       const state = {};
       const referenceImages = await resolveMediaList(options.referenceImages, 'image', state);
       const firstFrame = options.firstFrame === undefined ? undefined : await resolveMediaValue(options.firstFrame, 'image', state);
@@ -1063,13 +1410,13 @@ async function main() {
         ...(referenceAudio.length ? { referenceAudio } : {}),
       };
     }
-    if (model.startsWith('seedance-')) {
-      const referenceImages = await resolveSeedanceMediaList(options.referenceImages, 'image', model);
-      const referenceVideos = await resolveSeedanceMediaList(options.referenceVideos, 'video', model);
-      const referenceAudio = await resolveSeedanceMediaList(options.referenceAudio, 'audio', model);
-      const firstFrame = options.firstFrame === undefined ? undefined : await resolveSeedanceMediaValue(options.firstFrame, 'image', model);
-      const lastFrame = options.lastFrame === undefined ? undefined : await resolveSeedanceMediaValue(options.lastFrame, 'image', model);
-      const imageUrl = options.imageUrl === undefined ? undefined : await resolveSeedanceMediaValue(options.imageUrl, 'image', model);
+    if (resolved.profile?.startsWith('seedance-')) {
+      const referenceImages = await resolveSeedanceMediaList(options.referenceImages, 'image', resolved.profile);
+      const referenceVideos = await resolveSeedanceMediaList(options.referenceVideos, 'video', resolved.profile);
+      const referenceAudio = await resolveSeedanceMediaList(options.referenceAudio, 'audio', resolved.profile);
+      const firstFrame = options.firstFrame === undefined ? undefined : await resolveSeedanceMediaValue(options.firstFrame, 'image', resolved.profile);
+      const lastFrame = options.lastFrame === undefined ? undefined : await resolveSeedanceMediaValue(options.lastFrame, 'image', resolved.profile);
+      const imageUrl = options.imageUrl === undefined ? undefined : await resolveSeedanceMediaValue(options.imageUrl, 'image', resolved.profile);
       options = {
         ...options,
         imageUrl,
@@ -1080,9 +1427,9 @@ async function main() {
         ...(referenceAudio !== undefined ? { referenceAudio } : {}),
       };
     }
-    const body = buildVideoBody(model, { prompt, ...options });
+    const body = buildCatalogBody(resolved, model, { prompt, ...options });
     process.stderr.write(`提交 ${model}…(生视频通常 60~150 秒)\n`);
-    const res = await api('/v1/video/generations', { method: 'POST', body });
+    const res = await api(resolved.path, { method: 'POST', body });
     const taskId = res?.task_id ?? res?.id ?? (Array.isArray(res?.data) ? res.data[0]?.task_id : res?.data?.task_id);
     if (!taskId) die(`响应里没有 task_id: ${JSON.stringify(res).slice(0, 200)}`);
     const { d } = await pollTask('video', taskId);
@@ -1097,14 +1444,15 @@ async function main() {
     const mediaType = flags['media-type'];
     if (!mediaType) die('需要 --media-type image|video|audio');
     const targetModel = flags.model ?? 'minimax-h3';
-    if (targetModel === 'minimax-h3') {
+    const resolved = resolveMediaAdapter(await loadCatalog(), 'video', targetModel);
+    if (resolved.profile === 'minimax-h3') {
       const asset = await apiUpload(file, mediaType, flags.binding);
       console.log(JSON.stringify({ asset_id: asset.id, media_type: asset.media_type, status: asset.status, bytes: asset.bytes }, null, 2));
       return;
     }
-    if (targetModel.startsWith('seedance-')) {
+    if (resolved.profile?.startsWith('seedance-')) {
       if (flags.binding) die('--binding 仅适用于 H3');
-      const media = await apiUploadTemporary(file, mediaType, targetModel);
+      const media = await apiUploadTemporary(file, mediaType, resolved.profile);
       console.log(JSON.stringify({ url: media.url, media_type: media.media_type, bytes: media.bytes, expires_at: media.expires_at }, null, 2));
       return;
     }
@@ -1114,6 +1462,7 @@ async function main() {
   if (cmd === 'regenerate') {
     const sourceTaskId = positional[0];
     if (!sourceTaskId) die('需要源任务 ID');
+    await requireH3Workflow();
     const state = {};
     const options = flagOptions(flags);
     const body = buildRegenerationBody({
@@ -1139,6 +1488,7 @@ async function main() {
     const prompt = positional.join(' ');
     if (!prompt) die('需要提示词');
     const body = buildPromptOptimizationBody({ prompt, seconds: flags.seconds === undefined ? undefined : numericFlag(flags.seconds, 'seconds'), ratio: flags.ratio });
+    await requireH3Workflow();
     process.stderr.write('提交提示词优化(文本任务)…\n');
     const res = await api('/v1/videos/prompt-optimizations', { method: 'POST', body });
     const taskId = res?.task_id ?? res?.id ?? (Array.isArray(res?.data) ? res.data[0]?.task_id : res?.data?.task_id);
