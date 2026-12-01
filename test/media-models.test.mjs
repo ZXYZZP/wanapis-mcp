@@ -7,6 +7,24 @@ import fixture from './helpers/catalog.cjs';
 
 const catalog = () => parseCatalog(structuredClone(fixture));
 
+test('Muse defaults, pricing precision and reference image limits match the gateway', () => {
+  const model = 'muse-video-ext';
+  assert.deepEqual(buildVideoBody(model, { prompt: 'test' }), { model, prompt: 'test', duration: 10, resolution: '720p' });
+  const c = catalog();
+  assert.equal(estimateCost(c, model).estimated_quota, 106925);
+  assert.equal(estimateCost(c, model, { seconds: 5 }).estimated_quota, 53463);
+  assert.equal(estimateCost(c, model, { seconds: 10, group_ratio: 0.8 }).estimate, 0.17108);
+  delete c.entries.get(model).video_pricing['720p'];
+  assert.equal(estimateCost(c, model, { seconds: 2 }).estimate, null);
+  const max = Buffer.alloc(11 * 1024 * 1024).toString('base64');
+  assert.equal(buildVideoBody(model, { prompt: 'test', imageUrl: max }).image_urls.length, 1);
+  assert.throws(() => buildVideoBody(model, { prompt: 'test', referenceImages: [max, 'YQ=='] }), /11 MiB/);
+  assert.throws(() => buildVideoBody(model, { prompt: 'test', referenceImages: Array(10).fill('https://media.example/ref.png') }), /9/);
+  for (const ref of ['/tmp/ref.png', 'asset_123', 'file:///tmp/ref.png', 'data:image/png,abc', 'ab=']) {
+    assert.throws(() => buildVideoBody(model, { prompt: 'test', imageUrl: ref }));
+  }
+});
+
 test('Image 2.5 all quality/resolution combinations are independent and async', () => {
   for (const model of ['gpt-image-2.5-flare', 'gpt-image-2.5-sunburst']) {
     for (const quality of ['low', 'medium', 'high', 'xhigh', 'max']) {
@@ -193,7 +211,7 @@ test('catalog listing only intersects adapters, preserving public pricing contex
   assert.deepEqual(c.group_ratio, fixture.group_ratio);
   assert.deepEqual(c.auto_groups, ['default']);
   assert.equal(listCatalogModels(c, 'image').length, 3);
-  assert.equal(listCatalogModels(c, 'video').length, 2);
+  assert.equal(listCatalogModels(c, 'video').length, 3);
   assert.ok(!listCatalogModels(c).some((r) => r.model === 'minimax-h3-max'));
   assert.deepEqual(listCatalogModels(parseCatalog({ success: true, data: [] })), []);
   for (const payload of [null, { data: {} }, { success: false, data: [] }, { data: [null] }, { data: [{ model_name: 'x' }, { model_name: 'x' }] }]) {

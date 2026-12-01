@@ -75,6 +75,7 @@ global.fetch = async (input, options = {}) => {
     return new Promise((resolve, reject) => { imageResolve = resolve; imageReject = reject; });
   }
   if (url.origin === 'https://offline.example' && url.pathname === '/v1/video/generations') {
+    if (JSON.parse(options.body).model === 'muse-video-ext') return new Response(JSON.stringify({ code: 'success', data: { task_id: 'muse-offline', status: 'submitted' } }));
     if (JSON.parse(options.body).model === 'minimax-h3') return new Response(JSON.stringify({ id: 'video-offline-1', task_id: 'video-offline-1', status: 'queued' }));
     return new Response(JSON.stringify({ data: { task_id: 'video-offline-1' } }));
   }
@@ -86,6 +87,17 @@ global.fetch = async (input, options = {}) => {
     const catalog = structuredClone(require('./catalog.cjs'));
     if (process.env.CATALOG_SCENARIO === 'missing-h3-meta') delete catalog.data.find((r) => r.model_name === 'minimax-h3').video_pricing_meta;
     return new Response(JSON.stringify(catalog));
+  }
+  if (url.href === 'https://offline.example/v1/video/generations/muse-offline') {
+    return new Response(JSON.stringify({ code: 'success', data: {
+      task_id: 'muse-offline', status: 'SUCCESS', quota: 21385, properties: { origin_model_name: 'muse-video-ext' },
+      result_url: 'https://offline.example/v1/videos/muse-offline/content',
+      data: { data: { result: { videos: [{ url: ['https://cdn.example/same-clip.mp4'] }] } } },
+    } }));
+  }
+  if (url.href === 'https://offline.example/v1/videos/muse-offline/content') {
+    if (!new Headers(options.headers).get('authorization')) throw new Error('Missing gateway authorization');
+    return new Response('offline Muse MP4', { headers: { 'Content-Type': 'video/mp4' } });
   }
   if (url.origin === 'https://offline.example' && url.pathname === '/v1/video/generations/video-offline-1') {
     const pending = process.env.TASK_PENDING === '1';

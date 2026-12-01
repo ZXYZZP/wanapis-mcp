@@ -27,7 +27,7 @@ export class WanApisClient {
   constructor({ apiKey, baseUrl }) {
     if (!apiKey) throw new Error('WANAPIS_API_KEY is required');
     this.apiKey = apiKey;
-    this.baseUrl = (baseUrl || DEFAULT_BASE).replace(/\/+$/, '');
+    this.baseUrl = (baseUrl || DEFAULT_BASE).replace(/\/+$/, '').replace(/\/v1$/, '');
   }
 
   async #request(path, { method = 'GET', body, timeoutMs = 120000, authenticated = true } = {}) {
@@ -242,6 +242,8 @@ export function extractMediaUrls(payload) {
   };
 
   push(d?.result_url);
+  // Muse produces one clip; the nested media URL is another representation of it.
+  if (d?.properties?.origin_model_name === 'muse-video-ext' && urls.length) return urls;
 
   const inner = d?.data && typeof d.data === 'object' ? d.data : null;
   push(inner?.content?.video_url);
@@ -260,7 +262,9 @@ export function taskStatus(payload) {
   const d = payload?.data && typeof payload.data === 'object' ? payload.data : payload;
   const inner = d?.data && typeof d.data === 'object' ? d.data : null;
   const quota = typeof d?.quota === 'number' ? d.quota : null;
-  const cny = (value) => typeof value === 'number' ? Number((value / QUOTA_PER_CNY).toFixed(4)) : null;
+  const cny = (value) => typeof value === 'number' ? value / QUOTA_PER_CNY : null;
+  const status = String(d?.status ?? '').toLowerCase();
+  const completed = ['success', 'completed', 'succeeded'].includes(status);
   const billing = d?.billing && typeof d.billing === 'object' ? d.billing : null;
   const hasCharged = Number.isInteger(billing?.charged_quota);
 
@@ -273,7 +277,7 @@ export function taskStatus(payload) {
   };
 
   return {
-    status: String(d?.status ?? '').toLowerCase(),
+    status,
     progress: d?.progress ?? null,
     billing: billing ? {
       status: billing.status ?? null,
@@ -282,7 +286,7 @@ export function taskStatus(payload) {
       chargedCny: hasCharged ? cny(billing.charged_quota) : null,
       refundedCny: cny(billing.refunded_quota),
     } : null,
-    costCny: hasCharged ? cny(billing.charged_quota) : (billing ? null : cny(quota)),
+    costCny: hasCharged ? cny(billing.charged_quota) : (completed && !billing ? cny(quota) : null),
     costNote: billing && !hasCharged ? 'reserved amount; awaiting verified usage settlement' : undefined,
     failReason: d?.fail_reason ?? d?.error?.message ?? null,
     actual: Object.values(actual).some((v) => v != null) ? actual : null,

@@ -10,7 +10,10 @@ export function normalizeEstimateOptions(model, options = {}) {
   if (!finiteRate(groupRatio)) throw new Error('group_ratio must be a finite non-negative number');
   let settings;
   if (IMAGE_MODELS[model]?.family === 'gptimage25') settings = normalizeImageOptions(model, options);
-  else if (VIDEO_MODELS[model]?.family === 'h3') settings = normalizeVideoOptions(model, options);
+  else if (VIDEO_MODELS[model]?.family === 'muse') {
+    const { referenceImages, ...spec } = normalizeVideoOptions(model, options);
+    settings = { ...spec, reference_image_count: referenceImages?.length ?? 0 };
+  } else if (VIDEO_MODELS[model]?.family === 'h3') settings = normalizeVideoOptions(model, options);
   else {
     if (options.quality !== undefined && !['low', 'medium', 'high'].includes(options.quality)) throw new Error('quality must be low, medium or high for this model');
     for (const field of ['resolution', 'ratio', 'fast_mode', 'context_ir_enabled', 'referenceImages', 'firstFrame', 'lastFrame', 'referenceVideos', 'referenceAudio']) {
@@ -98,6 +101,14 @@ export function estimateCost(catalog, model, options = {}) {
       estimate_kind: 'tier_precharge', pricing_version: catalog.pricing_version, settings,
       breakdown: { base_image_price: entry.model_price, quality_multiplier: quality, resolution_multiplier: resolution, count: settings.count },
       note: `${PRICE_NOTE} Image tasks settle on actual usage; references, dimensions and prompt content can increase the charge beyond this tier precharge.`,
+    });
+  }
+  if (VIDEO_MODELS[model]?.family === 'muse') {
+    const rate = entry.video_pricing?.[settings.resolution];
+    if (!finiteRate(rate) || rate === 0) return unavailable(model, groupRatio, 'Muse 720p per-second pricing is missing or invalid', settings);
+    return quoted(model, product(rate, settings.seconds), groupRatio, {
+      basis: `${rate}/s × ${settings.seconds}s × group ${groupRatio}`, settings, pricing_version: catalog.pricing_version,
+      estimate_kind: 'specification_budget', breakdown: { price_per_second: rate, seconds: settings.seconds }, note: PRICE_NOTE,
     });
   }
   if (VIDEO_MODELS[model]?.family === 'h3') {

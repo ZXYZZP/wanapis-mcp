@@ -118,6 +118,40 @@ for (const [label, name, args] of invalidCalls) {
   });
 }
 
+test('Muse two-second quote, authenticated generation and single MP4 download match the settled charge', async (t) => {
+  const server = await startServer(t, { WANAPIS_BASE_URL: 'https://offline.example/v1/' });
+  const model = 'muse-video-ext';
+  const spec = { model, seconds: 2, resolution: '720p', ratio: '3:2', reference_images: ['https://media.example/ref.jpg'] };
+  const estimate = await server.call('wanapis_estimate_cost', spec);
+  assert.equal(estimate.data.estimated_quota, 21385);
+  assert.equal(estimate.data.estimate, 0.04277);
+  const submit = await server.call('wanapis_generate_video', { ...spec, prompt: 'red toy car' });
+  assert.equal(submit.data.task_id, 'muse-offline');
+  const dir = await mkdtemp(path.join(tmpdir(), 'wanapis-muse-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const result = await server.call('wanapis_check_task', { kind: 'video', task_id: submit.data.task_id, save_dir: dir });
+  assert.equal(result.data.status, 'success');
+  assert.equal(result.data.costCny, estimate.data.estimate);
+  assert.equal(result.data.saved.length, 1);
+  assert.equal(await readFile(result.data.saved[0].path, 'utf8'), 'offline Muse MP4');
+  assert.deepEqual(server.requests.map(r => [r.method, r.path]), [
+    ['GET', '/api/pricing'], ['POST', '/v1/video/generations'],
+    ['GET', '/v1/video/generations/muse-offline'], ['GET', '/v1/videos/muse-offline/content'],
+  ]);
+  assert.deepEqual(JSON.parse(server.requests[1].body), {
+    model, prompt: 'red toy car', duration: 2, resolution: '720p', aspect_ratio: '3:2', image_urls: spec.reference_images,
+  });
+});
+
+test('Muse rejects incompatible tool options before HTTP', async (t) => {
+  const server = await startServer(t);
+  for (const options of [{ generate_audio: false }, { quality: 'high' }, { first_frame: 'x' }, { seed: 1 }, { reference_videos: ['x'] }, { seconds: 1 }, { seconds: 11 }, { seconds: 2.5 }]) {
+    const result = await server.call('wanapis_generate_video', { model: 'muse-video-ext', prompt: 'test', ...options });
+    assert.equal(result.isError, true, JSON.stringify(options));
+  }
+  assert.equal(server.requests.length, 0);
+});
+
 test('valid video input is submitted once with existing defaults', async (t) => {
   const server = await startServer(t);
   const result = await server.call('wanapis_generate_video', { prompt: 'a quiet landscape' });
@@ -453,7 +487,7 @@ test('live models intersect the verified adapters and fetch prices without key',
   const result = await server.call('wanapis_list_models', {});
   assert.equal(result.isError, undefined);
   assert.deepEqual(result.data.models.map((r) => r.model).sort(), [
-    'gpt-image-2.5-flare', 'gpt-image-2.5-sunburst', 'minimax-h3', 'seedance-2.0', 'gpt-image-2-official',
+    'gpt-image-2.5-flare', 'gpt-image-2.5-sunburst', 'minimax-h3', 'muse-video-ext', 'seedance-2.0', 'gpt-image-2-official',
   ].sort());
   assert.equal(server.requests[0].headers.authorization, undefined);
   assert.ok(result.data.models.find((r) => r.model === 'minimax-h3').capabilities);

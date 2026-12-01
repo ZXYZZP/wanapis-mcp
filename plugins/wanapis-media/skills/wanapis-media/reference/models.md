@@ -8,6 +8,7 @@ Run `node scripts/wanapis.mjs models` for the live pricing feed, or
 
 | Model | Billing | Duration | Notes |
 |---|---|---|---|
+| `muse-video-ext` | per second | 2–10s, default 10s | 720p with sound. Up to nine reference images, 11 MiB total. Omit the aspect ratio for automatic framing. |
 | `seedance-2-5-flash` | per second | 4–30s | Fast 2.5 tier; 480p/720p; up to 10 img / 5 vid / 5 audio; local upload |
 | `seedance-2.5` | per second | 4–15s | Newest generation; best quality and shot consistency; local upload |
 | `seedance-2.0` | per second | 4–15s | Standard quality tier; local upload |

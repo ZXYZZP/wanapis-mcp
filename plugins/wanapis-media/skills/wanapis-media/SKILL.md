@@ -28,6 +28,15 @@ prices are precharges: reference images, dimensions and prompt content can raise
 actual usage and cause an additional debit on completion. Do not promise a final
 invoice from an estimate; inspect `chargedCny` and usage logs after completion.
 
+## Muse Video
+
+`muse-video-ext` produces a 720p MP4 with sound. Choose 2–10 whole seconds, default 10. For image guidance, repeat `--reference-image` for up to nine public image URLs, image data URIs or base64 images totaling at most 11 MiB. Omit `--aspect` for automatic framing.
+
+```sh
+node scripts/wanapis.mjs estimate --model muse-video-ext --seconds 2
+node scripts/wanapis.mjs video "A red toy car rolls across a table" --model muse-video-ext --seconds 2 --aspect 16:9 --out muse.mp4
+```
+
 ## GPT Image 2.5 / 2.6
 
 All variants are asynchronous: `gpt-image-2.5-flare`, `gpt-image-2.5-sunburst`,

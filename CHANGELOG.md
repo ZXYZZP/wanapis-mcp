@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.5
+
+- Add Muse Video (`muse-video-ext`) to video generation, live model discovery and budget estimates in MCP and the standalone Skill. Choose 2–10 seconds at 720p with sound and up to nine reference images.
+- Preserve quota precision in completed task costs and download the Muse result once through its authenticated gateway URL.
+
 ## 0.1.4 — 2026-11-26
 
 - Add asynchronous image adapters for `seedream-5-5` (1K/2K) and `gpt-image-2.6-flare` / `gpt-image-2.6-sunburst` (native `quality` × `resolution` tiers with `image_tier_ratios` precharge estimates).

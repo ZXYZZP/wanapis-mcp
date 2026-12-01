@@ -12,7 +12,7 @@ import { writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 
-const BASE = (process.env.WANAPIS_BASE_URL || 'https://api.wanapis.com').replace(/\/+$/, '');
+const BASE = (process.env.WANAPIS_BASE_URL || 'https://api.wanapis.com').replace(/\/+$/, '').replace(/\/v1$/, '');
 const KEY = process.env.WANAPIS_API_KEY;
 
 // BEGIN GENERATED MEDIA HELPERS
@@ -31,6 +31,7 @@ const QUALITY = {
 };
 
 const VIDEO_MODELS = {
+  'muse-video-ext': { family: 'muse', billing: 'per-second', note: '720p 有声视频；2–10 秒，默认 10 秒；支持最多 9 张参考图' },
   'seedance-2-5-flash': { family: 'seedance_flash', billing: 'per-second', note: 'Seedance 2.5 极速版，480p/720p，4–30秒，支持 10 图/5 视频/5 音频参考' },
   'seedance-2.5': { family: 'seedance', billing: 'per-second', note: '最新一代，画质与一致性最好' },
   'seedance-2.0': { family: 'seedance', billing: 'per-second', note: '标准版，质量优先' },
@@ -208,9 +209,45 @@ function normalizeImageOptions(model, options = {}) {
   };
 }
 
+const MUSE_ASPECTS = ['1:1', '16:9', '9:16', '4:3', '3:4', '3:2', '2:3'];
+const MUSE_IMAGE_LIMIT = 11 * 1024 * 1024;
+
+function museReferences(options) {
+  const refs = imageReferences(options.referenceImages) ?? [];
+  if (options.imageUrl !== undefined) {
+    if (refs.length) throw new Error('Use either image_url or reference_images for Muse');
+    refs.push(text(options.imageUrl, 'image_url'));
+  }
+  if (refs.length > 9) throw new Error('Muse accepts up to 9 reference images');
+  let bytes = 0;
+  for (const ref of refs) {
+    if (/^https?:\/\//i.test(ref) && new URL(ref).hostname) continue;
+    const data = ref.replace(/^data:image\/[\w.+-]+;base64,/i, '').replace(/[\r\n]/g, '');
+    if (data.length > Math.ceil((MUSE_IMAGE_LIMIT - bytes) / 3) * 4) throw new Error('Muse references exceed 11 MiB');
+    if (!/^[A-Za-z0-9+/]+={0,2}$/.test(data) || data.replace(/=+$/, '').length % 4 === 1 || (data.endsWith('=') && data.length % 4 !== 0)) {
+      throw new Error('Muse references must be HTTP(S) URLs, image data URIs, or base64 images');
+    }
+    bytes += Buffer.from(data, 'base64').length;
+    if (bytes > MUSE_IMAGE_LIMIT) throw new Error('Muse references exceed 11 MiB');
+  }
+  return refs;
+}
+
 function normalizeVideoOptions(model, options = {}) {
   const spec = VIDEO_MODELS[model];
   if (!spec) throw new Error(`unknown video model: ${model}`);
+  if (spec.family === 'muse') {
+    unsupported(options, ['quality', 'size', 'count', 'fast_mode', 'context_ir_enabled', 'firstFrame', 'lastFrame', 'referenceVideos', 'referenceAudio', 'returnLastFrame', 'seed'], model);
+    const seconds = positiveInteger(options.seconds ?? 10, 'seconds');
+    if (seconds < 2 || seconds > 10) throw new Error('Muse seconds must be 2–10');
+    const resolution = choice(options.resolution ?? '720p', ['720p'], 'resolution');
+    if (options.generateAudio !== undefined && options.generateAudio !== true) throw new Error('Muse always generates audio');
+    if (options.ratio !== undefined && options.aspect !== undefined && options.ratio !== options.aspect) throw new Error('ratio and aspect conflict');
+    const aspect = options.aspect ?? options.ratio;
+    const referenceImages = museReferences(options);
+    return { seconds, resolution, ...(aspect !== undefined ? { aspect: choice(aspect, MUSE_ASPECTS, 'aspect') } : {}),
+      ...(referenceImages.length ? { referenceImages } : {}) };
+  }
   if (spec.family === 'h3') {
     if (options.quality !== undefined) throw new Error('minimax-h3 uses resolution, not quality');
     if (options.aspect !== undefined && options.ratio !== undefined && options.aspect !== options.ratio) {
@@ -275,6 +312,11 @@ function normalizeVideoOptions(model, options = {}) {
 function buildVideoBody(model, options = {}) {
   const settings = normalizeVideoOptions(model, options);
   const spec = VIDEO_MODELS[model];
+  if (spec.family === 'muse') {
+    return { model, prompt: text(options.prompt, 'prompt'), duration: settings.seconds, resolution: settings.resolution,
+      ...(settings.aspect ? { aspect_ratio: settings.aspect } : {}),
+      ...(settings.referenceImages ? { image_urls: settings.referenceImages } : {}) };
+  }
   if (spec.family === 'h3') {
     text(options.prompt, 'prompt');
     const { imageUrl, referenceImages, firstFrame, lastFrame, referenceVideos, referenceAudio, ...native } = settings;
@@ -384,6 +426,11 @@ function modelCapabilities(model) {
     references: true, defaults: { quality: 'low', resolution: '1k', count: 1 },
     billing: 'tier_precharge_with_actual_usage_settlement',
   };
+  if (video?.family === 'muse') return {
+    resolution: ['720p'], aspect: MUSE_ASPECTS, seconds: { minimum: 2, maximum: 10 },
+    max_reference_images: 9, max_reference_image_bytes_total: MUSE_IMAGE_LIMIT, audio: 'always_on',
+    billing: 'per_second', defaults: { resolution: '720p', seconds: 10 },
+  };
   if (video?.family === 'h3') return {
     resolution: H3_RESOLUTIONS, ratio: H3_RATIOS, seconds: { minimum: 4, maximum: 30, maximum_at_2K: 15 },
     max_reference_images: H3_MAX_IMAGES, max_reference_videos: H3_MAX_REFERENCE_VIDEOS,
@@ -463,7 +510,10 @@ function normalizeEstimateOptions(model, options = {}) {
   if (!finiteRate(groupRatio)) throw new Error('group_ratio must be a finite non-negative number');
   let settings;
   if (IMAGE_MODELS[model]?.family === 'gptimage25') settings = normalizeImageOptions(model, options);
-  else if (VIDEO_MODELS[model]?.family === 'h3') settings = normalizeVideoOptions(model, options);
+  else if (VIDEO_MODELS[model]?.family === 'muse') {
+    const { referenceImages, ...spec } = normalizeVideoOptions(model, options);
+    settings = { ...spec, reference_image_count: referenceImages?.length ?? 0 };
+  } else if (VIDEO_MODELS[model]?.family === 'h3') settings = normalizeVideoOptions(model, options);
   else {
     if (options.quality !== undefined && !['low', 'medium', 'high'].includes(options.quality)) throw new Error('quality must be low, medium or high for this model');
     for (const field of ['resolution', 'ratio', 'fast_mode', 'context_ir_enabled', 'referenceImages', 'firstFrame', 'lastFrame', 'referenceVideos', 'referenceAudio']) {
@@ -551,6 +601,14 @@ function estimateCost(catalog, model, options = {}) {
       estimate_kind: 'tier_precharge', pricing_version: catalog.pricing_version, settings,
       breakdown: { base_image_price: entry.model_price, quality_multiplier: quality, resolution_multiplier: resolution, count: settings.count },
       note: `${PRICE_NOTE} Image tasks settle on actual usage; references, dimensions and prompt content can increase the charge beyond this tier precharge.`,
+    });
+  }
+  if (VIDEO_MODELS[model]?.family === 'muse') {
+    const rate = entry.video_pricing?.[settings.resolution];
+    if (!finiteRate(rate) || rate === 0) return unavailable(model, groupRatio, 'Muse 720p per-second pricing is missing or invalid', settings);
+    return quoted(model, product(rate, settings.seconds), groupRatio, {
+      basis: `${rate}/s × ${settings.seconds}s × group ${groupRatio}`, settings, pricing_version: catalog.pricing_version,
+      estimate_kind: 'specification_budget', breakdown: { price_per_second: rate, seconds: settings.seconds }, note: PRICE_NOTE,
     });
   }
   if (VIDEO_MODELS[model]?.family === 'h3') {
@@ -680,6 +738,7 @@ function extractMediaUrls(payload) {
   const urls = [];
   const push = (u) => { if (typeof u === 'string' && u && !urls.includes(u)) urls.push(u); };
   push(d?.result_url);
+  if (d?.properties?.origin_model_name === 'muse-video-ext' && urls.length) return urls;
   const inner = d?.data && typeof d.data === 'object' ? d.data : null;
   push(inner?.content?.video_url);
   push(inner?.content?.image_url);
@@ -722,7 +781,7 @@ async function pollTask(kind, taskId, { quiet } = {}) {
 
 function report(d, urls, saved) {
   const out = { status: 'success', media: urls };
-  const cny = (value) => typeof value === 'number' ? Number((value / QUOTA_PER_CNY).toFixed(4)) : null;
+  const cny = (value) => typeof value === 'number' ? value / QUOTA_PER_CNY : null;
   if (d.billing) {
     out.billing = {
       status: d.billing.status ?? null,
@@ -781,7 +840,9 @@ function flagOptions(flags) {
   if (flags['last-frame'] !== undefined) options.lastFrame = flags['last-frame'];
   if (flags['reference-video'] !== undefined) options.referenceVideos = flags['reference-video'];
   if (flags['reference-audio'] !== undefined) options.referenceAudio = flags['reference-audio'];
-  for (const name of ['fast-mode', 'context-ir-enabled', 'generate-audio', 'return-last-frame']) if (flags[name] !== undefined) options[name.replaceAll('-', '_')] = boolFlag(flags[name], name);
+  for (const [flag, field] of Object.entries({ 'fast-mode': 'fast_mode', 'context-ir-enabled': 'context_ir_enabled', 'generate-audio': 'generateAudio', 'return-last-frame': 'returnLastFrame' })) {
+    if (flags[flag] !== undefined) options[field] = boolFlag(flags[flag], flag);
+  }
   if (flags.seed !== undefined) {
     const seed = numericFlag(flags.seed, 'seed');
     if (!Number.isSafeInteger(seed) || seed < 0) throw new Error('--seed needs a non-negative integer');
@@ -888,6 +949,9 @@ const HELP = `WanAPIs 生图/生视频 CLI
         --reference-image <URL> (可重复)；默认显式low/1k/1张，提交异步任务。
   video "<prompt>" [--model seedance-2.0-mini] [--quality low] [--seconds 5]
                    [--aspect 16:9] [--image <首帧图>] [--out FILE]
+      Muse: --model muse-video-ext --seconds 2..10 --aspect 16:9
+        固定 720p 有声，默认 10 秒。--reference-image 可重复，最多 9 张，原图合计 11 MiB。
+        支持公网 URL、图像 data URI 或 base64。省略 --aspect 可自动构图。
       H3: --model minimax-h3 --resolution 480p|768P|1080p|2K
         --seconds 4..30 (2K最多15秒) --ratio 16:9
         --reference-image <URL|本地路径> (可重复，最多9张含帧)
