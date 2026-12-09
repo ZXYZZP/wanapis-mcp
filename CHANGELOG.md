@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Skill model reference: add `gemini-nano-banana-3` (async image, 1K/2K/4K, reference-image editing). No client update is needed: 0.2.0 discovers it from the gateway catalog.
+
 ## 0.2.0
 
 - Discover and use media models from versioned gateway capabilities. Model IDs, generation defaults, parameter limits and explicit rates can change without an MCP or Skill release.
