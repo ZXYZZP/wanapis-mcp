@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Skill model reference: add `gemini-nano-banana-3-ext` (flat-rate async image, 1K/2K/4K, reference-image editing; the gateway publishes its aspect field as `aspect_ratio`). No client update is needed.
 - Skill model reference: add `gemini-nano-banana-3` (async image, 1K/2K/4K, reference-image editing). No client update is needed: 0.2.0 discovers it from the gateway catalog.
 
 ## 0.2.0
