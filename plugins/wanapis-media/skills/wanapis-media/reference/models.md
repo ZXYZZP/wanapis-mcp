@@ -44,6 +44,7 @@ roughly 3× the same model at 5 seconds; a per-call model costs the same either 
 | `nano-banana-pro` | sync | Gemini 3 Pro Image. 1K/2K/4K |
 | `nano-banana-2` | sync | Gemini 3.1 Flash Image |
 | `gemini-nano-banana-3` | async | Nano Banana 3. `--resolution 1K\|2K\|4K`, `--aspect` ratio, editing with `--reference-image` |
+| `gemini-nano-banana-3-ext` | async | Nano Banana 3 Ext, flat-rate. `--resolution 1K\|2K\|4K`, `--aspect` ratio (sent as `aspect_ratio`), editing with `--reference-image`; no `--count` |
 | `midjourney` | async | Returns **4 images** per call, billed once |
 
 ## Native settings for Image 2.5 and H3
