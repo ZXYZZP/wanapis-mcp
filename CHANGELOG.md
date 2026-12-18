@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Skill & MCP docs: add `seedance-2.6` (`720p`/`1080p`/`4k`, `4–30s`) and `seedance-2.6-flash` (`720p`/`1080p`, `4–30s`), plus REST notes for flat-rate `seedance-2.6-beta` and `seedance-2.6-flash-beta`. No client update is needed: 0.2.0 discovers, quotes and submits `seedance-2.6` and `seedance-2.6-flash` from the gateway catalog.
 - Skill model reference: add `gemini-nano-banana-3-ext` (flat-rate async image, 1K/2K/4K, reference-image editing; the gateway publishes its aspect field as `aspect_ratio`). No client update is needed.
 - Skill model reference: add `gemini-nano-banana-3` (async image, 1K/2K/4K, reference-image editing). No client update is needed: 0.2.0 discovers it from the gateway catalog.
 

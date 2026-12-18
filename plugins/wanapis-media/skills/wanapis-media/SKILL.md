@@ -112,6 +112,18 @@ remains billed.
 
 ## Seedance
 
+`seedance-2.6` (720p / 1080p / 4k) and `seedance-2.6-flash` (720p / 1080p) are discovered
+directly from the gateway catalog (`models --kind video`). Pass `--resolution` (not
+`--quality`), `--seconds` 4–30 (default 5), `--aspect` (default `adaptive`),
+`--generate-audio true|false`, and public HTTPS `--reference-image` URLs (up to 16 for
+`seedance-2.6` via MCP/Skill, up to 10 for `seedance-2.6-flash`; upload local files with
+`POST /v1/media` first). Reservations settle to actual usage on completion.
+
+```sh
+node scripts/wanapis.mjs video "mist drifting over terraced rice fields at dawn" \
+  --model seedance-2.6-flash --resolution 720p --seconds 4 --aspect 16:9 --out ./clip.mp4
+```
+
 Seedance 2.5 Flash / 2.5 / 2.0 / 2.0-fast / 2.0-mini accept the same media shape,
 but their upstreams only fetch public URLs. Local files are uploaded to the
 gateway's temporary media relay and replaced with a signed URL before submission.

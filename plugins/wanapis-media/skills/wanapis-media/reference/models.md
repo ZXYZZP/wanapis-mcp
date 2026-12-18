@@ -9,6 +9,8 @@ Run `node scripts/wanapis.mjs models` for the live pricing feed, or
 | Model | Billing | Duration | Notes |
 |---|---|---|---|
 | `muse-video-ext` | per second | 2–10s, default 10s | 720p with sound. Up to nine reference images, 11 MiB total. Omit the aspect ratio for automatic framing. |
+| `seedance-2.6` | per second (actual usage) | 4–30s | 720p / 1080p / 4k; native `--resolution` (not `--quality`), up to 16 ref images via MCP/Skill (30 via API), synced audio; public HTTPS URLs |
+| `seedance-2.6-flash` | per second (actual usage) | 4–30s | Faster 2.6 tier; 720p / 1080p; native `--resolution`, up to 10 ref images, synced audio; public HTTPS URLs |
 | `seedance-2-5-flash` | per second | 4–30s | Fast 2.5 tier; 480p/720p; up to 10 img / 5 vid / 5 audio; local upload |
 | `seedance-2.5` | per second | 4–15s | Newest generation; best quality and shot consistency; local upload |
 | `seedance-2.0` | per second | 4–15s | Standard quality tier; local upload |
@@ -26,6 +28,7 @@ Run `node scripts/wanapis.mjs models` for the live pricing feed, or
 
 **Per-second vs per-call matters for cost.** A per-second model at 15 seconds costs
 roughly 3× the same model at 5 seconds; a per-call model costs the same either way.
+Flat-rate Seedance 2.6 variants (`seedance-2.6-beta` at 720p/1080p/4K and `seedance-2.6-flash-beta` at 720p/1080p, fixed fee per video for 4–30s, always audio, no first/last frames) are available via direct REST `POST /v1/video/generations` and the Playground rather than the v1 MCP/Skill video-task contract.
 
 ## Image
 

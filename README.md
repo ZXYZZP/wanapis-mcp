@@ -124,6 +124,14 @@ Media inputs (all optional):
 
 ### Seedance
 
+- `seedance-2.6` (`720p`/`1080p`/`4k`, `4–30s`) and `seedance-2.6-flash` (`720p`/`1080p`,
+  `4–30s`) are discovered automatically from the gateway catalog (`wanapis_list_models`)
+  with native `resolution`, `seconds`, `aspect`, `generate_audio`, and public HTTPS
+  `reference_images` (up to 16 via MCP/Skill v1, up to 30 via REST; upload local files
+  first via `POST /v1/media`). Flat-rate variants `seedance-2.6-beta` and
+  `seedance-2.6-flash-beta` (fixed fee per video by resolution, 4–30s, audio always on)
+  are callable directly through `POST /v1/video/generations`.
+
 Seedance 2.5 / 2.5-flash / 2.0 / 2.0-fast / 2.0-mini accept the same style of media inputs,
 but their upstreams only fetch public URLs. The server handles this for you: local
 files are uploaded to the gateway's temporary media relay and replaced with a
