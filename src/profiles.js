@@ -5,7 +5,7 @@ import { dirname, resolve } from 'node:path';
 export const PROFILE_NAME = /^[a-zA-Z0-9._-]{1,64}$/;
 const randomHex = (bytes) => randomBytes(bytes).toString('hex');
 
-// Only errors with locally authored messages may cross the MCP boundary.
+// Only errors with locally authored messages may cross the MCP or CLI boundary.
 export class AgentError extends Error {}
 
 export function redactSecrets(text, secrets = []) {
@@ -13,7 +13,7 @@ export function redactSecrets(text, secrets = []) {
   for (const secret of typeof secrets === 'string' ? [secrets] : Object.values(secrets)) {
     if (typeof secret === 'string' && secret) safe = safe.replaceAll(secret, '[REDACTED]');
   }
-  return safe.replace(/\bsk-[a-zA-Z0-9._-]+/gi, '[REDACTED]')
+  return safe.replace(/(?<![a-z0-9])sk-[a-z0-9._-]+/gi, '[REDACTED]')
     .replace(/((?:setup_token|x-wanapi-setup)["']?\s*[:=]\s*["']?)[^\s"',}]+/gi, '$1[REDACTED]');
 }
 
@@ -21,9 +21,18 @@ export function redactSecrets(text, secrets = []) {
 // in place could silently change what the user pays for.
 export function assertPublic(value, secrets) {
   const json = JSON.stringify(value);
-  if (redactSecrets(json, secrets) !== json || /"(?:api_key|setup_token)"\s*:/i.test(json)) {
+  if (redactSecrets(json, secrets) !== json || /"api_?key"\s*:|setup_?token|sk-[a-z0-9]{48}/i.test(json)) {
     throw new AgentError('Unsafe response withheld');
   }
+}
+
+// Prompts can mention a profile before it exists. Reject credential-shaped
+// aliases without having to open a store or interpolate the rejected value.
+export function assertProfileName(profile) {
+  if (typeof profile !== 'string' || !PROFILE_NAME.test(profile) || /^[a-f0-9]{64}$/i.test(profile)) {
+    throw new AgentError('Invalid profile name');
+  }
+  assertPublic(profile);
 }
 
 /**

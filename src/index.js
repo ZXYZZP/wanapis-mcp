@@ -24,6 +24,8 @@ import { AjvJsonSchemaValidator } from '@modelcontextprotocol/sdk/validation/ajv
 import {
   CallToolRequestSchema,
   ListToolsRequestSchema,
+  ListResourcesRequestSchema, ReadResourceRequestSchema,
+  ListPromptsRequestSchema, GetPromptRequestSchema, ErrorCode, McpError,
 } from '@modelcontextprotocol/sdk/types.js';
 import { WanApisClient, extractMediaUrls, taskStatus } from './client.js';
 import {
@@ -34,10 +36,11 @@ import { parseCatalog, listCatalogModels } from './catalog.js';
 import { buildCatalogBody, resolveMediaAdapter } from './media-contract.js';
 import { estimateCost } from './pricing.js';
 import { AgentError, PROFILE_NAME, ProfileStore, assertPublic } from './profiles.js';
+import { ORDER_ID } from './agent-client.js';
+import { runAgentTool } from './agent-operations.js';
 import {
-  ORDER_ID, agentBaseUrl, onboard, verifyModels, fetchPublicPricing, modelWithPricing,
-  validateTier, createTopup, checkPaymentStatus, ClosedOrderError,
-} from './agent-client.js';
+  renderOnboardingGuide, renderHttp402Guide, renderBootstrapPrompt, renderRecoveryPrompt,
+} from './agent-docs.js';
 
 const client = new WanApisClient({
   apiKey: process.env.WANAPIS_API_KEY || process.env.WANAPI_API_KEY,
@@ -374,63 +377,20 @@ const TOOLS = [
 const schemaValidator = new AjvJsonSchemaValidator();
 const inputValidators = new Map(TOOLS.map((tool) => [tool.name, schemaValidator.getValidator(tool.inputSchema)]));
 
-const ok = (obj) => ({ content: [{ type: 'text', text: JSON.stringify(obj, null, 2) }] });
-const fail = (msg) => ({
-  content: [{ type: 'text', text: JSON.stringify({ error: String(msg) }, null, 2) }],
-  isError: true,
-});
+const ok = (obj) => {
+  assertPublic(obj, [client.apiKey]);
+  return { content: [{ type: 'text', text: JSON.stringify(obj, null, 2) }] };
+};
+const fail = (msg) => {
+  let error = String(msg);
+  try { assertPublic(error, [client.apiKey]); } catch { error = 'Unsafe response withheld'; }
+  return { content: [{ type: 'text', text: JSON.stringify({ error }, null, 2) }], isError: true };
+};
 
 // Keep profile configuration lazy and isolated from the environment-key media tools.
 let profiles;
 const updatingProfiles = new Set();
 const paymentNotice = '付款必须由人类在托管收银台手动确认。聊天场景展示付款链接和国内二维码图片，终端优先打印 qr_ascii。禁止代填卡号或自动扣款。';
-
-async function runAgentTool(name, args) {
-  const { profile, amount, currency } = args;
-  profiles ??= new ProfileStore({
-    storePath: process.env.WANAPIS_PROFILES_PATH, encryptionKey: process.env.WANAPIS_PROFILE_ENCRYPTION_KEY,
-  });
-  if (name === 'provision_api_key') {
-    const operation = profiles.beginOnboard(args.site, profile);
-    const metadata = await onboard({
-      ...operation, site: args.site, clientName: args.client_name, email: args.email,
-    }, (record, key, token) => profiles.saveProfile(profile, record, key, token));
-    const { apiKey, setupToken } = profiles.getProfile(profile);
-    const { ok: verified } = await verifyModels({ baseUrl: agentBaseUrl(metadata.site, metadata.base_url), apiKey, setupToken });
-    const result = { profile, ...metadata, verified };
-    assertPublic(result, [apiKey, setupToken, operation.idempotencyKey]);
-    return result;
-  }
-
-  const { metadata, apiKey, setupToken } = profiles.getProfile(profile);
-  const { site } = metadata;
-  const baseUrl = agentBaseUrl(site, metadata.base_url);
-  const auth = { site, baseUrl, apiKey, setupToken };
-  if (name === 'create_topup') {
-    validateTier(site, amount, currency);
-    const operation = profiles.beginTopup(profile, amount, currency);
-    try {
-      const order = await createTopup({ ...auth, ...operation, amount, currency });
-      profiles.rememberOrder(profile, operation, order.order_id);
-      return order;
-    } catch (error) {
-      if (error instanceof ClosedOrderError) profiles.closeTopup(profile, operation);
-      throw error;
-    }
-  }
-  if (name === 'check_payment_status') {
-    const order = await checkPaymentStatus({ ...auth, orderId: args.order_id });
-    if (order.status !== 'pending') profiles.finishOrder(profile, order.order_id, order.status);
-    return order;
-  }
-  const verified = await verifyModels(auth);
-  if (!verified.ok) throw new AgentError('Could not verify the model list for this profile');
-  const catalog = args.include_pricing === false ? null : await fetchPublicPricing({ baseUrl, site }, [apiKey, setupToken]);
-  const result = { site, models: verified.models.map((model) => modelWithPricing(model, catalog)) };
-  if (catalog?.pricing_version != null) result.pricing_version = catalog.pricing_version;
-  assertPublic(result, [apiKey, setupToken]);
-  return result;
-}
 
 async function callAgentTool(name, args) {
   // Prevent two simultaneous calls from creating different accounts for one alias.
@@ -438,7 +398,10 @@ async function callAgentTool(name, args) {
   if (mutating && updatingProfiles.has(args.profile)) return fail('Profile operation in progress. Retry later.');
   if (mutating) updatingProfiles.add(args.profile);
   try {
-    const result = await runAgentTool(name, args);
+    profiles ??= new ProfileStore({
+      storePath: process.env.WANAPIS_PROFILES_PATH, encryptionKey: process.env.WANAPIS_PROFILE_ENCRYPTION_KEY,
+    });
+    const result = await runAgentTool(profiles, name, args);
     const response = ok(result);
     response.structuredContent = result;
     if (name === 'create_topup') response.content.push({ type: 'text', text: paymentNotice });
@@ -461,10 +424,65 @@ async function requireH3Workflow() {
 
 const server = new Server(
   { name: 'wanapis-mcp', version: '0.2.0' },
-  { capabilities: { tools: {} } }
+  { capabilities: { tools: {}, resources: {}, prompts: {} } }
 );
 
 server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: TOOLS }));
+
+const resources = [
+  {
+    uri: 'wanapi://docs/onboarding-guide', name: 'WanAPI agent onboarding', mimeType: 'text/markdown',
+    render: renderOnboardingGuide,
+  },
+  {
+    uri: 'wanapi://docs/http-402-protocol', name: 'WanAPI HTTP 402 protocol', mimeType: 'text/markdown',
+    render: renderHttp402Guide,
+  },
+];
+const prompts = [
+  {
+    name: 'bootstrap_wanapi', description: 'Set up a WanAPI profile and guide a human through hosted checkout.',
+    arguments: [
+      { name: 'site', required: true, description: 'global or cn' },
+      { name: 'profile', required: false, description: 'Fresh local profile name' },
+    ],
+    render: renderBootstrapPrompt,
+  },
+  {
+    name: 'handle_insufficient_balance', description: 'Recover safely from insufficient balance or HTTP 402.',
+    arguments: [
+      { name: 'profile', required: true, description: 'Original local profile name' },
+      { name: 'order_id', required: false, description: 'Existing order, ord_ plus 32 lowercase hex digits' },
+    ],
+    render: renderRecoveryPrompt,
+  },
+];
+const describe = ({ render, ...metadata }) => metadata;
+server.setRequestHandler(ListResourcesRequestSchema, async () => ({ resources: resources.map(describe) }));
+server.setRequestHandler(ReadResourceRequestSchema, async ({ params: { uri } }) => {
+  const resource = resources.find((entry) => entry.uri === uri);
+  if (!resource) throw new McpError(-32002, 'Unknown WanAPI resource URI');
+  const text = resource.render({ site: 'all' });
+  assertPublic(text);
+  return { contents: [{ uri, mimeType: resource.mimeType, text }] };
+});
+server.setRequestHandler(ListPromptsRequestSchema, async () => ({ prompts: prompts.map(describe) }));
+// SDK validation errors can include untrusted argument names in their paths.
+const promptRequest = GetPromptRequestSchema.extend({ params: GetPromptRequestSchema.shape.params.catch(null) });
+server.setRequestHandler(promptRequest, async ({ params }) => {
+  const prompt = prompts.find((entry) => entry.name === params?.name);
+  if (!prompt) throw new McpError(ErrorCode.InvalidParams, 'Unknown WanAPI prompt or invalid parameters');
+  const args = params.arguments ?? {};
+  if (Object.keys(args).some((key) => !prompt.arguments.some((arg) => arg.name === key))) {
+    throw new McpError(ErrorCode.InvalidParams, 'Unexpected prompt argument');
+  }
+  try {
+    const text = prompt.render(args);
+    return { description: prompt.description, messages: [{ role: 'user', content: { type: 'text', text } }] };
+  } catch {
+    throw new McpError(ErrorCode.InvalidParams, 'Invalid prompt arguments. Check site, profile and order_id.');
+  }
+});
 
 server.setRequestHandler(CallToolRequestSchema, async (req) => {
   const { name, arguments: a = {} } = req.params;

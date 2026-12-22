@@ -2,17 +2,36 @@ import { parseCatalog } from './catalog.js';
 import { AgentError, assertPublic } from './profiles.js';
 
 const SITES = {
-  global: { api: 'https://api.wanapi.ai', web: 'https://wanapi.ai', currency: 'USD', tiers: [510, 1050, 1950] },
-  cn: { api: 'https://api.wanapis.com', web: 'https://wanapis.com', currency: 'CNY', tiers: [1000, 3000, 5000] },
+  global: {
+    api: 'https://api.wanapi.ai', web: 'https://wanapi.ai', currency: 'USD', tiers: [510, 1050, 1950],
+    provider: 'Stripe', unit: 'cents', checkout: 'https://checkout.stripe.com/',
+  },
+  cn: {
+    api: 'https://api.wanapis.com', web: 'https://wanapis.com', currency: 'CNY', tiers: [1000, 3000, 5000],
+    provider: 'Alipay (支付宝)', unit: 'fen', checkout: 'https://pay.wanapis.com/', qr: 'https://pay.wanapis.com/qr/',
+  },
 };
 export const ORDER_ID = /^ord_[a-f0-9]{32}$/;
 export class ClosedOrderError extends AgentError {}
+export class GatewayTimeoutError extends AgentError {}
+export class RateLimitError extends AgentError {
+  constructor(header) {
+    super('Agent gateway returned HTTP 429');
+    this.retryAfterSeconds = retrySeconds(header);
+  }
+}
 const isTime = (value) => Number.isSafeInteger(value) && value > 0;
 const isQuota = (value) => Number.isInteger(value) && value >= 0 && value <= 2147483647;
 
 function siteConfig(site) {
   if (!Object.hasOwn(SITES, site)) throw new AgentError('Invalid site');
   return SITES[site];
+}
+
+// Offline guides always describe the official hosts, independent of local overrides.
+export function publicSiteInfo(site) {
+  const { api, currency, tiers, provider, unit, checkout, qr } = siteConfig(site);
+  return { base_url: api + '/v1', currency, tiers: [...tiers], provider, unit, checkout, ...(qr && { qr }) };
 }
 
 function origin(baseUrl) {
@@ -46,10 +65,11 @@ export function validateTier(site, amount, currency) {
 }
 
 async function request(url, { headers, body, timeout = 15000 } = {}) {
+  const signal = AbortSignal.timeout(timeout);
   try {
     const response = await fetch(url, {
       method: body ? 'POST' : 'GET', headers: { ...(body && { 'Content-Type': 'application/json' }), ...headers },
-      body: body ? JSON.stringify(body) : undefined, redirect: 'error', signal: AbortSignal.timeout(timeout),
+      body: body ? JSON.stringify(body) : undefined, redirect: 'error', signal,
     });
     if (!response.ok) {
       // A closed checkout can be the first response after losing the original
@@ -62,6 +82,7 @@ async function request(url, { headers, body, timeout = 15000 } = {}) {
       } else {
         await response.body?.cancel();
       }
+      if (response.status === 429) throw new RateLimitError(response.headers.get('retry-after'));
       // Error bodies, fetch exceptions and invalid header errors may reflect credentials.
       throw new AgentError('Agent gateway returned HTTP ' + response.status);
     }
@@ -70,6 +91,7 @@ async function request(url, { headers, body, timeout = 15000 } = {}) {
     return { data, retryAfter: response.headers.get('retry-after') };
   } catch (e) {
     if (e instanceof AgentError) throw e;
+    if (signal.aborted) throw new GatewayTimeoutError('Agent gateway timed out. Retry the same operation.');
     throw new AgentError('Agent gateway unavailable or invalid response. Retry the same operation.');
   }
 }
@@ -174,12 +196,13 @@ export async function createTopup({ baseUrl, site, apiKey, setupToken, idempoten
     throw new AgentError('Invalid top-up order, amount or currency');
   }
   const out = { order_id, status, amount, currency, checkout_url, expires_at, credit_quota };
+  const config = siteConfig(site);
   if (site === 'global') {
-    if (!safeLink(checkout_url, 'https://checkout.stripe.com/') || 'qr_image_url' in data || 'qr_ascii' in data) {
+    if (!safeLink(checkout_url, config.checkout) || 'qr_image_url' in data || 'qr_ascii' in data) {
       throw new AgentError('Invalid global checkout_url or unexpected QR code');
     }
   } else {
-    if (!safeLink(checkout_url, 'https://pay.wanapis.com/') || !safeLink(qr_image_url, 'https://pay.wanapis.com/qr/')) {
+    if (!safeLink(checkout_url, config.checkout) || !safeLink(qr_image_url, config.qr)) {
       throw new AgentError('Invalid mainland checkout_url or qr_image_url');
     }
     if (typeof qr_ascii !== 'string' || !qr_ascii.trim() || Buffer.byteLength(qr_ascii) > 16384 ||
@@ -193,7 +216,7 @@ export async function createTopup({ baseUrl, site, apiKey, setupToken, idempoten
   return out;
 }
 
-function retrySeconds(header) {
+function retrySeconds(header, fallbackSeconds) {
   if (/^\d+$/.test(header)) {
     const seconds = Number(header);
     if (Number.isSafeInteger(seconds)) return Math.max(1, seconds);
@@ -201,13 +224,13 @@ function retrySeconds(header) {
     const date = Date.parse(header);
     if (Number.isFinite(date)) return Math.max(1, Math.ceil((date - Date.now()) / 1000));
   }
-  return 3;
+  return fallbackSeconds;
 }
 
-export async function checkPaymentStatus({ baseUrl, site, apiKey, setupToken, orderId }) {
+export async function checkPaymentStatus({ baseUrl, site, apiKey, setupToken, orderId, fallbackSeconds = 3, timeout }) {
   if (typeof orderId !== 'string' || !ORDER_ID.test(orderId)) throw new AgentError('Invalid order_id');
   const { data, retryAfter } = await request(agentBaseUrl(site, baseUrl) + '/v1/agent/orders/' + orderId, {
-    headers: { Authorization: 'Bearer ' + apiKey, 'X-WanAPI-Site': site },
+    headers: { Authorization: 'Bearer ' + apiKey, 'X-WanAPI-Site': site }, timeout,
   });
   const { order_id, status, amount, currency, expires_at, balance_quota, credited_quota, claim_status, can_resume } = data;
   const validSettlement = status === 'paid'
@@ -224,7 +247,7 @@ export async function checkPaymentStatus({ baseUrl, site, apiKey, setupToken, or
   const out = { order_id, status, amount, currency, expires_at, balance_quota, credited_quota, claim_status, can_resume };
   if (status === 'paid') out.paid_at = data.paid_at;
   if (typeof data.reason === 'string' && data.reason.length <= 64) out.reason = data.reason;
-  if (retryAfter !== null || status === 'pending') out.retry_after_seconds = retrySeconds(retryAfter);
+  if (retryAfter !== null || status === 'pending') out.retry_after_seconds = retrySeconds(retryAfter, fallbackSeconds);
   assertPublic(out, [apiKey, setupToken]);
   return out;
 }

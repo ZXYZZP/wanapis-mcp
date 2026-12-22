@@ -23,10 +23,77 @@ GPT Image 2.5 and 2.6 have separate `quality` and `resolution`, and MiniMax H3 h
 
 ## Setup
 
-For a new account, start the MCP server without a key and use the
-[profile tools](#account-setup-and-hosted-checkout) where the Agent API is enabled.
-The eight `wanapis_*` media tools and the standalone CLI continue to use the
-environment settings below. Creating a profile leaves those settings unchanged.
+### Start MCP without a key
+
+For onboarding, start the stdio server with **no preconfigured API key**.
+The package has two executables, so name the one you want explicitly.
+
+```sh
+npx -y --package=@wanapis/mcp wanapis-mcp
+```
+
+In an MCP client use `command = "npx"` and
+`args = ["-y", "--package=@wanapis/mcp", "wanapis-mcp"]`. Keep the process
+running while you use the [profile tools](#account-setup-and-hosted-checkout)
+where the Agent API is enabled. These Resources and Prompts work offline.
+
+| MCP entry | Purpose |
+|---|---|
+| Resource `wanapi://docs/onboarding-guide` | Markdown with both sites, tiers, CLI commands, storage and account claiming. |
+| Resource `wanapi://docs/http-402-protocol` | Markdown with `X-WanAPI-Payment: v0`, OpenAI and Anthropic examples, 403 fallback and retry limits. |
+| Prompt `bootstrap_wanapi` | Pass `site` (`global` or `cn`) and optionally a fresh `profile` to walk through setup. |
+| Prompt `handle_insufficient_balance` | Pass the original `profile` and optional `order_id` to recover without creating a duplicate order. |
+
+### Shell agents and CI
+
+`wanapi-agent` uses only Node built-ins. After installing `@wanapis/mcp`,
+run `wanapi-agent --help` or `wanapi-agent --version`. For a one-off invocation
+use `npx -y --package=@wanapis/mcp wanapi-agent guide`. From a checkout,
+`node src/cli.js guide` runs offline even without installing dependencies.
+
+```sh
+wanapi-agent guide --site all --format md
+wanapi-agent guide --site cn --format json
+```
+
+Each profile command starts a new process, so provision encrypted storage
+before onboarding. For a fresh file in a single trusted shell, capture a
+new key directly into the environment with tracing disabled.
+
+```sh
+set +x
+export WANAPIS_PROFILES_PATH="$HOME/.wanapi-agent/profiles.enc"
+export WANAPIS_PROFILE_ENCRYPTION_KEY="$(openssl rand -hex 32)"
+```
+
+Generate the key **once per new store**. For use across sessions or in CI,
+have the host supply the same key securely each time. Never put secrets in
+chat, logs, command arguments or a plaintext file. If you cannot keep the
+key, use a long-running MCP session with in-memory profiles.
+
+Run each step separately. Choose a tier with the user and set `ORDER_ID`
+to the returned `order_id`. Only the human confirms payment.
+
+```sh
+wanapi-agent onboard --site global --profile demo --client-name shell --json
+wanapi-agent models --profile demo --json
+wanapi-agent topup --profile demo --amount 510 --currency USD
+wanapi-agent status --profile demo --order "$ORDER_ID" --watch --max-wait 300 --json
+```
+
+For mainland use `--site cn` with a new profile and, for example,
+`--amount 1000 --currency CNY`. Onboarding also accepts `--email` as an
+unverified hint. Use `models --no-pricing` to skip public prices. Add
+`--json` to any profile command for one machine-readable result on stdout.
+Without `--watch`, status checks once. Exit `0` means a result was returned
+(inspect `status` and `can_resume`), `2` means the watch timed out while
+pending, and `1` indicates an error on stderr.
+
+### Media credentials
+
+The eight `wanapis_*` media tools and the standalone Skill's
+`scripts/wanapis.mjs` use the environment settings below. Creating a profile
+does not change those settings or export a key.
 
 Choose a site and use an API key issued by that site. **Set the base URL explicitly
 for Global.** The key variable name alone never switches sites.
@@ -36,7 +103,7 @@ for Global.** The key variable name alone never switches sites.
 | Global · [wanapi.ai](https://wanapi.ai) | Prepay in USD via Stripe and pay per use | Set `WANAPIS_API_KEY` and `WANAPIS_BASE_URL=https://api.wanapi.ai/v1`. |
 | China Mainland · [wanapis.com](https://wanapis.com) | Alipay | Set `WANAPIS_API_KEY`. Omit both base URL variables to keep the default `https://api.wanapis.com` (API endpoint `https://api.wanapis.com/v1`). |
 
-Both the MCP server and standalone CLI accept `WANAPI_API_KEY` and
+Both the MCP media tools and standalone media CLI accept `WANAPI_API_KEY` and
 `WANAPI_BASE_URL` as aliases. For each setting, a nonempty `WANAPIS_*` value
 takes precedence over its `WANAPI_*` alias. A trailing `/v1` is optional.
 
@@ -45,8 +112,8 @@ takes precedence over its `WANAPI_*` alias. A trailing `/v1` is optional.
 Export your Global key as `WANAPIS_API_KEY` in your shell, then register the server.
 
 ```bash
-claude mcp add wanapis --env WANAPIS_API_KEY="$WANAPIS_API_KEY" \
-  --env WANAPIS_BASE_URL=https://api.wanapi.ai/v1 -- npx -y @wanapis/mcp
+claude mcp add wanapis --env WANAPIS_BASE_URL=https://api.wanapi.ai/v1 \
+  -- npx -y --package=@wanapis/mcp wanapis-mcp
 ```
 
 ### Codex
@@ -57,23 +124,23 @@ server to `~/.codex/config.toml`.
 ```toml
 [mcp_servers.wanapis]
 command = "npx"
-args = ["-y", "@wanapis/mcp"]
+args = ["-y", "--package=@wanapis/mcp", "wanapis-mcp"]
 env_vars = ["WANAPIS_API_KEY"]
 env = { WANAPIS_BASE_URL = "https://api.wanapi.ai/v1" }
 ```
 
 ### Cursor / Windsurf
 
-Add the server to your private MCP configuration and replace `sk-xxx` with your Global key.
+Add the server to your MCP configuration. Supply `WANAPIS_API_KEY` through
+the host's secure environment when you need authenticated media tools.
 
 ```json
 {
   "mcpServers": {
     "wanapis": {
       "command": "npx",
-      "args": ["-y", "@wanapis/mcp"],
+      "args": ["-y", "--package=@wanapis/mcp", "wanapis-mcp"],
       "env": {
-        "WANAPIS_API_KEY": "sk-xxx",
         "WANAPIS_BASE_URL": "https://api.wanapi.ai/v1"
       }
     }
@@ -122,9 +189,21 @@ collects or fills in card details, confirms payment or charges automatically.
    or 5000 CNY fen. Show the checkout link in chat and include the QR image
    for mainland orders. Prefer `qr_ascii` in a terminal.
 4. Pass the same `profile` and the returned `order_id` to `check_payment_status`.
-   Respect `retry_after_seconds` while pending. Stop at a terminal state.
+   Respect `Retry-After` (`retry_after_seconds`). Otherwise back off from 3
+   to 6, 12 and then 15 seconds. Stop at a terminal state.
    A paid order clears the temporary first-payment proof. A closed checkout
    window alone does not confirm payment.
+
+Resume only when `status=paid` and `can_resume=true`. The human can claim
+the account using the single-use link sent to the checkout email. Offer
+`account_claim_url` for instructions or resend. Never ask for the email link.
+
+**HTTP 402 recovery.** On supporting gateways, negotiate with
+`X-WanAPI-Payment: v0`. Reuse `error.payment.order_id` and show only a
+validated `topup_url`. A legacy 403 alone does not establish a payment
+order. After confirmed credit, retry the original request at most once and
+only if the gateway definitely rejected it before upstream dispatch.
+Stop on an ambiguous timeout, a submitted job or another balance error.
 
 **Credential storage.** By default, temporary credentials and retry keys exist
 only in the current MCP process. They are never echoed into chat or written

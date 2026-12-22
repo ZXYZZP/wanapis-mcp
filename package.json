@@ -1,10 +1,11 @@
 {
   "name": "@wanapis/mcp",
   "version": "0.2.0",
-  "description": "MCP server for WanAPI (wanapi.ai / wanapis.com) image and video generation — Seedance, Kling, Seedream, MiniMax H3, GPT Image, Midjourney. One key, 140+ models.",
+  "description": "WanAPI MCP server and wanapi-agent CLI for agent onboarding, model discovery, human-confirmed top-ups, HTTP 402 recovery guides, image and video generation.",
   "type": "module",
   "bin": {
-    "wanapis-mcp": "src/index.js"
+    "wanapis-mcp": "src/index.js",
+    "wanapi-agent": "src/cli.js"
   },
   "scripts": {
     "test": "node --test test/*.test.mjs",
@@ -15,6 +16,10 @@
     "mcp",
     "modelcontextprotocol",
     "mcp-server",
+    "agent-onboarding",
+    "http-402",
+    "cli",
+    "self-onboarding",
     "wanapi",
     "wanapis",
     "seedance",
