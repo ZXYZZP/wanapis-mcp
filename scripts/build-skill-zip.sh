@@ -5,7 +5,8 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 OUT="dist/wanapis-media.zip"
-mkdir -p dist
+mkdir -p dist skills
 rm -f "$OUT"
 ( cd plugins/wanapis-media/skills && zip -qr "../../../$OUT" wanapis-media -x '*.DS_Store' '*/._*' )
+cp "$OUT" skills/wanapis-media.zip
 echo "$OUT — $(unzip -l "$OUT" | tail -1 | awk '{print $2}') files, $(wc -c < "$OUT") bytes"

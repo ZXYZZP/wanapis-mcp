@@ -1,0 +1,5 @@
+{
+  "$schema": "https://glama.ai/mcp/schemas/server.json",
+  "maintainers": ["ZXYZZP"],
+  "description": "WanAPI image and video tools plus provision_api_key for account creation and verification, list_models for authorized models and public prices, create_topup for hosted checkout links and check_payment_status for a single order check. Temporary credentials stay in session memory by default, with optional AES-256-GCM file storage. Credentials are never echoed in chat. Only a human confirms payment at the hosted checkout. The agent never fills in card details or charges automatically."
+}

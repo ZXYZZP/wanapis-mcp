@@ -12,8 +12,9 @@ import { writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 
-const BASE = (process.env.WANAPIS_BASE_URL || 'https://api.wanapis.com').replace(/\/+$/, '').replace(/\/v1$/, '');
-const KEY = process.env.WANAPIS_API_KEY;
+const BASE = (process.env.WANAPIS_BASE_URL || process.env.WANAPI_BASE_URL || 'https://api.wanapis.com')
+  .replace(/\/+$/, '').replace(/\/v1$/, '');
+const KEY = process.env.WANAPIS_API_KEY || process.env.WANAPI_API_KEY;
 
 // BEGIN GENERATED MEDIA HELPERS
 // Source: src/models.js
@@ -1037,7 +1038,7 @@ function estimateCost(catalog, model, options = {}) {
 
 // ── HTTP ───────────────────────────────────────────────────────
 function requireKey() {
-  if (!KEY) die('缺少 WANAPIS_API_KEY。到 https://wanapis.com 获取后 export WANAPIS_API_KEY=sk-...');
+  if (!KEY) die('缺少 API Key。请设置 WANAPIS_API_KEY 或 WANAPI_API_KEY，并确认密钥与站点匹配。');
 }
 
 async function api(pathname, { method = 'GET', body, timeoutMs = 420000, authenticated = true } = {}) {
@@ -1333,7 +1334,9 @@ const HELP = `WanAPIs 生图/生视频 CLI
   models [--kind video|image]
       从网关读取可用模型、参数与默认值。使用 generatable=true 的条目。
 
-环境变量: WANAPIS_API_KEY(必需)、WANAPIS_BASE_URL(可选)
+生成与查询任务需设置 WANAPIS_API_KEY 或 WANAPI_API_KEY。模型列表与估价无需密钥。
+全球站设置 WANAPIS_BASE_URL=https://api.wanapi.ai/v1，也可用 WANAPI_BASE_URL。
+未指定地址时默认使用中国大陆站 https://api.wanapis.com。每项均优先使用非空的 WANAPIS_*。
 
 注意:客户端中断【不会】取消上游任务，照样计费。宁可等，别重试。H3账单可能先 pending_usage，预留不是最终消费。`;
 

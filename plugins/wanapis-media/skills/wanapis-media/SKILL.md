@@ -1,14 +1,43 @@
 ---
 name: wanapis-media
-description: Generate and edit images and video through WanAPIs, including GPT Image 2.5 Flare/Sunburst, MiniMax H3 with multi-image/frame/video/audio references, local uploads, 2K regeneration and standalone prompt optimization, plus Seedance, Veo, Kling, Midjourney, Seedream and Nano Banana. Use for generation, editing, model discovery and budget estimates. Handles verified native parameters, async polling, billing status and media downloads.
+description: Generate and edit images and video through WanAPIs, including GPT Image 2.5 Flare/Sunburst, MiniMax H3 with multi-image/frame/video/audio references, local uploads, 2K regeneration and standalone prompt optimization, plus Seedance, Veo, Kling, Midjourney, Seedream and Nano Banana. Use for generation, editing, model discovery and budget estimates. Handles verified native parameters, async polling, billing status and media downloads. Covers WanAPI MCP account setup and human-confirmed hosted top-ups.
 license: MIT
 ---
 
 # WanAPIs image and video generation
 
 Use the dependency-free CLI `node scripts/wanapis.mjs --help`. Generation and task
-queries require `WANAPIS_API_KEY`; public model listing and estimates use the
-unauthenticated pricing feed. `WANAPIS_BASE_URL` optionally selects another gateway.
+queries require `WANAPIS_API_KEY` or `WANAPI_API_KEY`. Public model listing and
+estimates use the unauthenticated pricing feed. For [WanAPI Global](https://wanapi.ai),
+set `WANAPIS_BASE_URL=https://api.wanapi.ai/v1` or use `WANAPI_BASE_URL`.
+Omitting both URLs selects [China Mainland](https://wanapis.com) at
+`https://api.wanapis.com`. Each nonempty `WANAPIS_*` value takes precedence
+over its `WANAPI_*` alias. Use a key from the selected site.
+
+## Account setup and top-ups with @wanapis/mcp
+
+These four tools require the MCP server. The standalone CLI and `wanapis_*`
+media tools keep using their environment credentials.
+
+- Use `provision_api_key` with `site` (`global` or `cn`) and a fresh local
+  `profile` to open an account and verify the key. Keep using that profile.
+  If verification fails, use `list_models` to retry discovery. Missing public
+  prices are unknown. Set `include_pricing: false` to skip the price lookup.
+- When the user requests a top-up, call `create_topup` with the profile and
+  chosen tier. Send USD cents (510, 1050, 1950) for Global or CNY fen
+  (1000, 3000, 5000) for mainland. Show the returned link and mainland
+  QR image in chat. Prefer `qr_ascii` in terminals.
+- **Only the human confirms payment at the hosted checkout.** Never request
+  or fill in card details, confirm payment, or charge automatically.
+  Use `check_payment_status` with the same profile and `order_id` for one
+  check. Respect `retry_after_seconds` while pending and stop on `paid`,
+  `expired` or `failed`. Never create a replacement order automatically.
+
+Temporary credentials stay in MCP session memory by default. Keep the session
+alive through payment. The host can opt into AES-256-GCM encrypted storage
+with `WANAPIS_PROFILES_PATH` and `WANAPIS_PROFILE_ENCRYPTION_KEY`. Never echo
+credentials in chat or ask the user to paste them. Retry a disconnected
+creation with the same profile and arguments.
 
 ## Estimate before generation
 

@@ -33,10 +33,15 @@ import {
 import { parseCatalog, listCatalogModels } from './catalog.js';
 import { buildCatalogBody, resolveMediaAdapter } from './media-contract.js';
 import { estimateCost } from './pricing.js';
+import { AgentError, PROFILE_NAME, ProfileStore, assertPublic } from './profiles.js';
+import {
+  ORDER_ID, agentBaseUrl, onboard, verifyModels, fetchPublicPricing, modelWithPricing,
+  validateTier, createTopup, checkPaymentStatus, ClosedOrderError,
+} from './agent-client.js';
 
 const client = new WanApisClient({
-  apiKey: process.env.WANAPIS_API_KEY,
-  baseUrl: process.env.WANAPIS_BASE_URL,
+  apiKey: process.env.WANAPIS_API_KEY || process.env.WANAPI_API_KEY,
+  baseUrl: process.env.WANAPIS_BASE_URL || process.env.WANAPI_BASE_URL,
 });
 
 const isRemoteMedia = (value) => /^(https?:|data:)/i.test(value);
@@ -142,6 +147,49 @@ function mediaOptions(args) {
     firstFrame: first_frame, lastFrame: last_frame, referenceVideos: reference_videos,
     referenceAudio: reference_audio, generateAudio: generate_audio, returnLastFrame: return_last_frame };
 }
+
+const profileName = { type: 'string', pattern: PROFILE_NAME.source };
+const AGENT_TOOLS = [
+  {
+    name: 'provision_api_key',
+    description: 'Create and verify a new local WanAPI profile. Credentials stay private. Never overwrite a profile.',
+    inputSchema: {
+      type: 'object', additionalProperties: false, required: ['site', 'profile'],
+      properties: {
+        site: { type: 'string', enum: ['global', 'cn'] }, profile: profileName,
+        client_name: { type: 'string', pattern: PROFILE_NAME.source },
+        email: { type: 'string', format: 'email', maxLength: 50 },
+      },
+    },
+  },
+  {
+    name: 'create_topup',
+    description: 'Create a hosted checkout for human confirmation only. Never collect card details or pay automatically.',
+    inputSchema: {
+      type: 'object', additionalProperties: false, required: ['profile', 'amount', 'currency'],
+      properties: {
+        profile: profileName, currency: { type: 'string', enum: ['USD', 'CNY'] },
+        amount: { type: 'integer', description: 'Global USD cents (510, 1050, 1950) or mainland CNY fen (1000, 3000, 5000).' },
+      },
+    },
+  },
+  {
+    name: 'check_payment_status',
+    description: 'Check one order once with its original profile. Respect retry_after_seconds while pending.',
+    inputSchema: {
+      type: 'object', additionalProperties: false, required: ['profile', 'order_id'],
+      properties: { profile: profileName, order_id: { type: 'string', pattern: ORDER_ID.source } },
+    },
+  },
+  {
+    name: 'list_models',
+    description: 'List models accessible to a local profile. Join public pricing where available unless include_pricing is false.',
+    inputSchema: {
+      type: 'object', additionalProperties: false, required: ['profile'],
+      properties: { profile: profileName, include_pricing: { type: 'boolean' } },
+    },
+  },
+];
 
 const TOOLS = [
   {
@@ -319,6 +367,7 @@ const TOOLS = [
       properties: { kind: { type: 'string', enum: ['image', 'video', 'all'], default: 'all' } },
     },
   },
+  ...AGENT_TOOLS,
 ];
 
 // 低层 Server 只验证 tools/call 信封，不会执行工具声明的 inputSchema。
@@ -330,6 +379,76 @@ const fail = (msg) => ({
   content: [{ type: 'text', text: JSON.stringify({ error: String(msg) }, null, 2) }],
   isError: true,
 });
+
+// Keep profile configuration lazy and isolated from the environment-key media tools.
+let profiles;
+const updatingProfiles = new Set();
+const paymentNotice = '付款必须由人类在托管收银台手动确认。聊天场景展示付款链接和国内二维码图片，终端优先打印 qr_ascii。禁止代填卡号或自动扣款。';
+
+async function runAgentTool(name, args) {
+  const { profile, amount, currency } = args;
+  profiles ??= new ProfileStore({
+    storePath: process.env.WANAPIS_PROFILES_PATH, encryptionKey: process.env.WANAPIS_PROFILE_ENCRYPTION_KEY,
+  });
+  if (name === 'provision_api_key') {
+    const operation = profiles.beginOnboard(args.site, profile);
+    const metadata = await onboard({
+      ...operation, site: args.site, clientName: args.client_name, email: args.email,
+    }, (record, key, token) => profiles.saveProfile(profile, record, key, token));
+    const { apiKey, setupToken } = profiles.getProfile(profile);
+    const { ok: verified } = await verifyModels({ baseUrl: agentBaseUrl(metadata.site, metadata.base_url), apiKey, setupToken });
+    const result = { profile, ...metadata, verified };
+    assertPublic(result, [apiKey, setupToken, operation.idempotencyKey]);
+    return result;
+  }
+
+  const { metadata, apiKey, setupToken } = profiles.getProfile(profile);
+  const { site } = metadata;
+  const baseUrl = agentBaseUrl(site, metadata.base_url);
+  const auth = { site, baseUrl, apiKey, setupToken };
+  if (name === 'create_topup') {
+    validateTier(site, amount, currency);
+    const operation = profiles.beginTopup(profile, amount, currency);
+    try {
+      const order = await createTopup({ ...auth, ...operation, amount, currency });
+      profiles.rememberOrder(profile, operation, order.order_id);
+      return order;
+    } catch (error) {
+      if (error instanceof ClosedOrderError) profiles.closeTopup(profile, operation);
+      throw error;
+    }
+  }
+  if (name === 'check_payment_status') {
+    const order = await checkPaymentStatus({ ...auth, orderId: args.order_id });
+    if (order.status !== 'pending') profiles.finishOrder(profile, order.order_id, order.status);
+    return order;
+  }
+  const verified = await verifyModels(auth);
+  if (!verified.ok) throw new AgentError('Could not verify the model list for this profile');
+  const catalog = args.include_pricing === false ? null : await fetchPublicPricing({ baseUrl, site }, [apiKey, setupToken]);
+  const result = { site, models: verified.models.map((model) => modelWithPricing(model, catalog)) };
+  if (catalog?.pricing_version != null) result.pricing_version = catalog.pricing_version;
+  assertPublic(result, [apiKey, setupToken]);
+  return result;
+}
+
+async function callAgentTool(name, args) {
+  // Prevent two simultaneous calls from creating different accounts for one alias.
+  const mutating = name !== 'list_models';
+  if (mutating && updatingProfiles.has(args.profile)) return fail('Profile operation in progress. Retry later.');
+  if (mutating) updatingProfiles.add(args.profile);
+  try {
+    const result = await runAgentTool(name, args);
+    const response = ok(result);
+    response.structuredContent = result;
+    if (name === 'create_topup') response.content.push({ type: 'text', text: paymentNotice });
+    return response;
+  } catch (e) {
+    return fail(e instanceof AgentError ? e.message : 'Agent operation failed');
+  } finally {
+    if (mutating) updatingProfiles.delete(args.profile);
+  }
+}
 
 async function loadCatalog() {
   return parseCatalog(await client.pricing());
@@ -353,6 +472,10 @@ server.setRequestHandler(CallToolRequestSchema, async (req) => {
     const validate = inputValidators.get(name);
     if (!validate) return fail(`unknown tool: ${name}`);
     const validation = validate(a);
+    if (AGENT_TOOLS.some((tool) => tool.name === name)) {
+      if (!validation.valid) return fail('Invalid arguments for ' + name + '. Check the tool input schema.');
+      return callAgentTool(name, a);
+    }
     if (!validation.valid) return fail(`invalid arguments: ${validation.errorMessage}`);
     pruneJobs();
 

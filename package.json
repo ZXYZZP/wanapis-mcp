@@ -1,7 +1,7 @@
 {
   "name": "@wanapis/mcp",
   "version": "0.2.0",
-  "description": "MCP server for WanAPIs image and video generation. One key, every model.",
+  "description": "MCP server for WanAPI (wanapi.ai / wanapis.com) image and video generation — Seedance, Kling, Seedream, MiniMax H3, GPT Image, Midjourney. One key, 140+ models.",
   "type": "module",
   "bin": {
     "wanapis-mcp": "src/index.js"
@@ -15,6 +15,15 @@
     "mcp",
     "modelcontextprotocol",
     "mcp-server",
+    "wanapi",
+    "wanapis",
+    "seedance",
+    "kling",
+    "seedream",
+    "minimax-h3",
+    "openai-compatible",
+    "ai-video",
+    "ai-image",
     "image-generation",
     "video-generation",
     "text-to-video",
@@ -23,7 +32,7 @@
     "claude",
     "codex"
   ],
-  "homepage": "https://wanapis.com",
+  "homepage": "https://wanapi.ai",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/ZXYZZP/wanapis-mcp.git"
