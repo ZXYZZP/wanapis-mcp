@@ -53,6 +53,8 @@ test('README documents both gateways, current payments and developer resources w
   const readme = read('README.md');
   for (const link of ['https://wanapi.ai', 'https://api.wanapi.ai/v1', 'https://status.wanapi.ai',
     'https://wanapi.ai/llms.txt', 'https://wanapi.ai/pricing', 'https://portvane.ai',
+    'https://wanapi.ai/compare/multimodal-api-pricing', 'https://wanapi.ai/docs/agent-onboarding',
+    'https://wanapi.ai/guides/agent-http-402-payments',
     'https://wanapis.com', 'https://api.wanapis.com/v1', 'https://github.com/ZXYZZP/wanapi-quickstarts']) {
     assert.ok(readme.includes(link), link);
   }
@@ -60,4 +62,11 @@ test('README documents both gateways, current payments and developer resources w
     assert.ok(readme.includes(term), term);
   }
   assert.doesNotMatch(readme, /coinbase|usdc|500\s*\+|gpt-5\.5|claude-(?:sonnet-)?4\.7|gemini-2\.5-pro/i);
+});
+
+test('README and Glama describe FLUX 3.1 as an image model only', () => {
+  const readme = read('README.md');
+  assert.ok(readme.includes('flux-3.1-image'));
+  assert.doesNotMatch(readme, /flux-3\.1-video/i);
+  assert.doesNotMatch(read('glama.json'), /flux-3\.1-video/i);
 });

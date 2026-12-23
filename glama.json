@@ -1,5 +1,5 @@
 {
   "$schema": "https://glama.ai/mcp/schemas/server.json",
   "maintainers": ["ZXYZZP"],
-  "description": "Start wanapis-mcp without a preconfigured key. Use provision_api_key, list_models, create_topup and check_payment_status for WanAPI onboarding alongside eight image and video tools. Resources include wanapi://docs/onboarding-guide and wanapi://docs/http-402-protocol. Prompts include bootstrap_wanapi and handle_insufficient_balance. Run wanapi-agent guide offline or use onboard, models, topup and status --watch with encrypted profiles. MCP defaults to session memory. The CLI requires AES-256-GCM storage for profile commands. Credentials stay private. Only a human confirms payment at hosted checkout. Never collect card details or charge automatically."
+  "description": "Zero-login Agent Onboarding, HTTP 402 Hosted Checkout, and multi-modal text/image/video generation (Seedance 2.6, Kling v4, Muse Video 2, MiniMax H3, Seedream 5.5, GPT Image 2.5/2.6, FLUX 3.1) in one MCP server. The MCP text tool optimizes video prompts. Credentials stay private. The wanapi-agent CLI encrypts profiles with AES-256-GCM. Only a human confirms payment at hosted checkout. The agent never collects card details or tops up automatically."
 }
