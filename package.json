@@ -1,10 +1,11 @@
 {
   "name": "@wanapis/mcp",
-  "version": "0.2.0",
-  "description": "MCP server for WanAPIs image and video generation. One key, every model.",
+  "version": "0.3.0",
+  "description": "WanAPI MCP server and wanapi-agent CLI for agent onboarding, model discovery, human-confirmed top-ups, HTTP 402 recovery guides, image and video generation.",
   "type": "module",
   "bin": {
-    "wanapis-mcp": "src/index.js"
+    "wanapis-mcp": "src/index.js",
+    "wanapi-agent": "src/cli.js"
   },
   "scripts": {
     "test": "node --test test/*.test.mjs",
@@ -15,6 +16,19 @@
     "mcp",
     "modelcontextprotocol",
     "mcp-server",
+    "agent-onboarding",
+    "http-402",
+    "cli",
+    "self-onboarding",
+    "wanapi",
+    "wanapis",
+    "seedance",
+    "kling",
+    "seedream",
+    "minimax-h3",
+    "openai-compatible",
+    "ai-video",
+    "ai-image",
     "image-generation",
     "video-generation",
     "text-to-video",
@@ -23,7 +37,7 @@
     "claude",
     "codex"
   ],
-  "homepage": "https://wanapis.com",
+  "homepage": "https://wanapi.ai",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/ZXYZZP/wanapis-mcp.git"

@@ -1,7 +1,8 @@
 # @wanapis/mcp
 
-Already using WanAPIs for Claude Code or Codex? Add one line and the **same key**
-generates images and video — no second account, no second bill.
+`@wanapis/mcp` is the official MCP server for [WanAPI](https://wanapi.ai) ([China Mainland](https://wanapis.com)), maintained by [Portvane Labs](https://portvane.ai). Generate images and videos with one API key across Seedance 2.6, Kling v4, MiniMax H3, Muse Video 2, Seedream 5.5, GPT Image 2.5/2.6 and Midjourney. Get live cost estimates before submitting and poll asynchronous tasks for results.
+
+[Pricing](https://wanapi.ai/pricing) · [Service status](https://status.wanapi.ai) · [llms.txt](https://wanapi.ai/llms.txt) · [wanapi-quickstarts](https://github.com/ZXYZZP/wanapi-quickstarts)
 
 ## Why this exists
 
@@ -9,47 +10,154 @@ Every image/video model wants different parameters:
 
 | Family | Quality | Aspect | Duration |
 |---|---|---|---|
-| Seedance | `resolution` 480p/720p/1080p | `size` | `duration` 4–15 |
-| **Kling** | **`mode`** std/pro/4k | **`aspect_ratio`** | `duration` 3–15 |
+| Seedance 2.6 | `resolution` 720p/1080p/4k | `aspect` via MCP | `seconds` 4–30 |
+| Seedance 2.0 | `resolution` 480p/720p/1080p | `size` | `duration` 4–15 |
+| Kling v3 | `mode` std/pro/4k | `aspect_ratio` | `duration` 3–15 |
 | Veo 3.1 | `resolution` | — | billed per call |
 | Midjourney | `--q .25` in the prompt | `--ar 16:9` in the prompt | — |
 
 This server translates shared options (`quality` / `aspect` / `seconds`) for
 existing adapters. Models with independent settings expose those settings directly:
-GPT Image 2.5 has separate `quality` and `resolution`, and MiniMax H3 has native
+GPT Image 2.5 and 2.6 have separate `quality` and `resolution`, and MiniMax H3 has native
 `resolution`, duration, priority and IR options.
 
 ## Setup
 
-Get your key at [wanapis.com](https://wanapis.com) (or wanapi.ai).
+### Start MCP without a key
 
-**Claude Code**
+For onboarding, start the stdio server with **no preconfigured API key**.
+The package has two executables, so name the one you want explicitly.
 
-```bash
-claude mcp add wanapis --env WANAPIS_API_KEY=sk-xxx -- npx -y @wanapis/mcp
+```sh
+npx -y --package=@wanapis/mcp wanapis-mcp
 ```
 
-**Codex / Cursor / Windsurf** — add to your MCP config:
+In an MCP client use `command = "npx"` and
+`args = ["-y", "--package=@wanapis/mcp", "wanapis-mcp"]`. Keep the process
+running while you use the [profile tools](#account-setup-and-hosted-checkout)
+where the Agent API is enabled. These Resources and Prompts work offline.
+
+| MCP entry | Purpose |
+|---|---|
+| Resource `wanapi://docs/onboarding-guide` | Markdown with both sites, tiers, CLI commands, storage and account claiming. |
+| Resource `wanapi://docs/http-402-protocol` | Markdown with `X-WanAPI-Payment: v0`, OpenAI and Anthropic examples, 403 fallback and retry limits. |
+| Prompt `bootstrap_wanapi` | Pass `site` (`global` or `cn`) and optionally a fresh `profile` to walk through setup. |
+| Prompt `handle_insufficient_balance` | Pass the original `profile` and optional `order_id` to recover without creating a duplicate order. |
+
+### Shell agents and CI
+
+`wanapi-agent` uses only Node built-ins. After installing `@wanapis/mcp`,
+run `wanapi-agent --help` or `wanapi-agent --version`. For a one-off invocation
+use `npx -y --package=@wanapis/mcp wanapi-agent guide`. From a checkout,
+`node src/cli.js guide` runs offline even without installing dependencies.
+
+```sh
+wanapi-agent guide --site all --format md
+wanapi-agent guide --site cn --format json
+```
+
+Each profile command starts a new process, so provision encrypted storage
+before onboarding. For a fresh file in a single trusted shell, capture a
+new key directly into the environment with tracing disabled.
+
+```sh
+set +x
+export WANAPIS_PROFILES_PATH="$HOME/.wanapi-agent/profiles.enc"
+export WANAPIS_PROFILE_ENCRYPTION_KEY="$(openssl rand -hex 32)"
+```
+
+Generate the key **once per new store**. For use across sessions or in CI,
+have the host supply the same key securely each time. Never put secrets in
+chat, logs, command arguments or a plaintext file. If you cannot keep the
+key, use a long-running MCP session with in-memory profiles.
+
+Run each step separately. Choose a tier with the user and set `ORDER_ID`
+to the returned `order_id`. Only the human confirms payment.
+
+```sh
+wanapi-agent onboard --site global --profile demo --client-name shell --json
+wanapi-agent models --profile demo --json
+wanapi-agent topup --profile demo --amount 510 --currency USD
+wanapi-agent status --profile demo --order "$ORDER_ID" --watch --max-wait 300 --json
+```
+
+For mainland use `--site cn` with a new profile and, for example,
+`--amount 1000 --currency CNY`. Onboarding also accepts `--email` as an
+unverified hint. Use `models --no-pricing` to skip public prices. Add
+`--json` to any profile command for one machine-readable result on stdout.
+Without `--watch`, status checks once. Exit `0` means a result was returned
+(inspect `status` and `can_resume`), `2` means the watch timed out while
+pending, and `1` indicates an error on stderr.
+
+### Media credentials
+
+The eight `wanapis_*` media tools and the standalone Skill's
+`scripts/wanapis.mjs` use the environment settings below. Creating a profile
+does not change those settings or export a key.
+
+Choose a site and use an API key issued by that site. **Set the base URL explicitly
+for Global.** The key variable name alone never switches sites.
+
+| Site | Payment | MCP environment |
+|---|---|---|
+| Global · [wanapi.ai](https://wanapi.ai) | Prepay in USD via Stripe and pay per use | Set `WANAPIS_API_KEY` and `WANAPIS_BASE_URL=https://api.wanapi.ai/v1`. |
+| China Mainland · [wanapis.com](https://wanapis.com) | Alipay | Set `WANAPIS_API_KEY`. Omit both base URL variables to keep the default `https://api.wanapis.com` (API endpoint `https://api.wanapis.com/v1`). |
+
+Both the MCP media tools and standalone media CLI accept `WANAPI_API_KEY` and
+`WANAPI_BASE_URL` as aliases. For each setting, a nonempty `WANAPIS_*` value
+takes precedence over its `WANAPI_*` alias. A trailing `/v1` is optional.
+
+### Claude Code
+
+Export your Global key as `WANAPIS_API_KEY` in your shell, then register the server.
+
+```bash
+claude mcp add wanapis --env WANAPIS_BASE_URL=https://api.wanapi.ai/v1 \
+  -- npx -y --package=@wanapis/mcp wanapis-mcp
+```
+
+### Codex
+
+Export your Global key as `WANAPIS_API_KEY` before starting Codex. Add this
+server to `~/.codex/config.toml`.
+
+```toml
+[mcp_servers.wanapis]
+command = "npx"
+args = ["-y", "--package=@wanapis/mcp", "wanapis-mcp"]
+env_vars = ["WANAPIS_API_KEY"]
+env = { WANAPIS_BASE_URL = "https://api.wanapi.ai/v1" }
+```
+
+### Cursor / Windsurf
+
+Add the server to your MCP configuration. Supply `WANAPIS_API_KEY` through
+the host's secure environment when you need authenticated media tools.
 
 ```json
 {
   "mcpServers": {
     "wanapis": {
       "command": "npx",
-      "args": ["-y", "@wanapis/mcp"],
-      "env": { "WANAPIS_API_KEY": "sk-xxx" }
+      "args": ["-y", "--package=@wanapis/mcp", "wanapis-mcp"],
+      "env": {
+        "WANAPIS_BASE_URL": "https://api.wanapi.ai/v1"
+      }
     }
   }
 }
 ```
 
-Optional: `WANAPIS_BASE_URL` if you run a self-hosted gateway.
+For China Mainland, use your mainland key and remove the base URL setting
+from the examples above. For a self-hosted gateway, supply its URL instead.
+Call `wanapis_list_models` to check the selected catalog before spending.
+Model discovery and estimates work without a key.
 
 ## Tools
 
 | Tool | What it does |
 |---|---|
-| `wanapis_generate_image` | Generate an image. Returns URLs if it finishes fast, else a `job_id`. Midjourney returns 4 per call. |
+| `wanapis_generate_image` | Async models return a `task_id`. Sync models return URLs or a local `job_id` if still running after 50 seconds. Midjourney returns 4 images per call. |
 | `wanapis_generate_video` | Start a video job. Returns `task_id` immediately. H3 and Seedance accept multiple images, frame roles, reference video/audio and local files. |
 | `wanapis_upload_media` | Upload one local image/video/audio file for H3 (opaque `asset_id`) or Seedance (temporary signed URL); free, no task created. |
 | `wanapis_regenerate_video` | Create a 2K regeneration from one of your successful 768P H3 tasks (`source` or `content` mode). |
@@ -57,6 +165,57 @@ Optional: `WANAPIS_BASE_URL` if you run a self-hosted gateway.
 | `wanapis_check_task` | Poll a job (`kind`: image, video or prompt). Returns status, progress, billing (`reserved`/`charged`/`refunded` CNY), media URLs or prompt text. Pass `save_dir` to download. |
 | `wanapis_estimate_cost` | A budget from public live prices, with explicit settings and an assumed group multiplier. H3 media returns a reservation upper bound. |
 | `wanapis_list_models` | Current public catalog entries with verified adapters, native options and prices. |
+| `provision_api_key` | Create a profile on `global` or `cn` and verify its key with `GET /v1/models`. Returns account links and `verified`. |
+| `list_models` | List the profile's accessible models. Set `include_pricing: false` to skip the anonymous pricing request. |
+| `create_topup` | Create a hosted checkout for the selected profile, amount and currency. Returns a validated payment link and mainland QR codes where applicable. |
+| `check_payment_status` | Check one `order_id` once using the profile that created it. Returns `pending`, `paid`, `expired` or `failed`. |
+
+### Account setup and hosted checkout
+
+**Only a human can confirm payment at the hosted checkout.** The agent can
+open and verify an account, show the checkout and check an order. It never
+collects or fills in card details, confirms payment or charges automatically.
+
+1. Call `provision_api_key` with `{"site":"global","profile":"demo"}`. A local
+   profile name accepts 1–64 letters, digits, dots, underscores or hyphens.
+   Names cannot be overwritten. Optional `client_name` and `email` are sent to
+   the gateway. If verification fails, retry `list_models` with the saved profile.
+2. Call `list_models` with `{"profile":"demo"}`. Public prices are matched by
+   exact model ID. An unavailable quote yields `pricing: null`. Only version 1
+   of the public media capability contract is passed through.
+3. For a requested top-up, call `create_topup` with
+   `{"profile":"demo","amount":510,"currency":"USD"}` for USD 5.10.
+   Global accepts 510, 1050 or 1950 US cents. Mainland accepts 1000, 3000
+   or 5000 CNY fen. Show the checkout link in chat and include the QR image
+   for mainland orders. Prefer `qr_ascii` in a terminal.
+4. Pass the same `profile` and the returned `order_id` to `check_payment_status`.
+   Respect `Retry-After` (`retry_after_seconds`). Otherwise back off from 3
+   to 6, 12 and then 15 seconds. Stop at a terminal state.
+   A paid order clears the temporary first-payment proof. A closed checkout
+   window alone does not confirm payment.
+
+Resume only when `status=paid` and `can_resume=true`. The human can claim
+the account using the single-use link sent to the checkout email. Offer
+`account_claim_url` for instructions or resend. Never ask for the email link.
+
+**HTTP 402 recovery.** On supporting gateways, negotiate with
+`X-WanAPI-Payment: v0`. Reuse `error.payment.order_id` and show only a
+validated `topup_url`. A legacy 403 alone does not establish a payment
+order. After confirmed credit, retry the original request at most once and
+only if the gateway definitely rejected it before upstream dispatch.
+Stop on an ambiguous timeout, a submitted job or another balance error.
+
+**Credential storage.** By default, temporary credentials and retry keys exist
+only in the current MCP process. They are never echoed into chat or written
+to the OS keychain. Keep that process running through payment. For persistence
+across restarts, the host must supply both `WANAPIS_PROFILES_PATH` (a file in
+a dedicated private directory) and `WANAPIS_PROFILE_ENCRYPTION_KEY` (32 random
+bytes encoded as 64 hex characters). Supply the key separately through the
+host's secret configuration. Never paste it into chat. The server encrypts
+the complete file with AES-256-GCM and replaces it atomically (directory
+`0700`, file `0600`). A path without a valid key fails before onboarding.
+After a lost response, retry with the same profile and arguments to reuse
+the original operation's idempotency key.
 
 ### GPT Image 2.5 / 2.6
 
@@ -75,7 +234,9 @@ call `wanapis_check_task` with `kind: "image"` and the returned `task_id`.
 
 ### Muse Video
 
-Pass `muse-video-ext` to `wanapis_estimate_cost` or `wanapis_generate_video`. Muse produces a 720p MP4 with sound. Set `seconds` to a whole number from 2 to 10. Omitting it selects 10 seconds.
+Check `wanapis_list_models` for the Muse Video versions available on your gateway.
+This example uses `muse-video-ext` with `wanapis_estimate_cost` or `wanapis_generate_video`.
+It produces a 720p MP4 with sound. Set `seconds` to a whole number from 2 to 10. Omitting it selects 10 seconds.
 
 ```json
 {"model":"muse-video-ext","prompt":"A red toy car rolls across a wooden table","seconds":2,"aspect":"16:9"}
@@ -127,8 +288,9 @@ Media inputs (all optional):
 - `seedance-2.6` (`720p`/`1080p`/`4k`, `4–30s`) and `seedance-2.6-flash` (`720p`/`1080p`,
   `4–30s`) are discovered automatically from the gateway catalog (`wanapis_list_models`)
   with native `resolution`, `seconds`, `aspect`, `generate_audio`, and public HTTPS
-  `reference_images` (up to 16 via MCP/Skill v1, up to 30 via REST; upload local files
-  first via `POST /v1/media`). Flat-rate variants `seedance-2.6-beta` and
+  `reference_images` (up to 16 via MCP/Skill v1 or 30 via REST for standard,
+  up to 10 for Flash). Upload local files first via `POST /v1/media`.
+  Flat-rate variants `seedance-2.6-beta` and
   `seedance-2.6-flash-beta` (fixed fee per video by resolution, 4–30s, audio always on)
   are callable directly through `POST /v1/video/generations`.
 
@@ -142,8 +304,6 @@ signed URL before submission. (`seedance-2-5-flash` supports `480p`/`720p`, `4�
   "model": "seedance-2.0-mini",
   "prompt": "the character turns toward the camera",
   "reference_images": ["./character.png"],
-  "first_frame": "./opening.png",
-  "last_frame": "./ending.png",
   "reference_videos": ["./motion.mp4"],
   "reference_audio": ["./rain.mp3"],
   "seconds": 5,
@@ -155,10 +315,10 @@ signed URL before submission. (`seedance-2-5-flash` supports `480p`/`720p`, `4�
 }
 ```
 
-- `quality` maps to 480p / 720p / 1080p; `seconds` is 4–15.
+- For the 2.0 Mini example, `quality` maps to 480p / 720p / 1080p and `seconds` is 4–15.
 - Up to 9 images including frames, 3 reference videos and 3 audio clips.
-  `reference_images` and frame roles use typed roles when needed; video and audio
-  cannot be combined with first/last frames.
+  For frame guidance, replace `reference_videos` and `reference_audio` with
+  `first_frame` and/or `last_frame`. These modes cannot be combined.
 - Local files are uploaded once to a signed URL valid for about six hours. If a
   task is submitted much later, upload again rather than reusing an expired URL.
 - H3 `asset_id`s are not accepted by Seedance; use a URL or a local file.
@@ -177,6 +337,11 @@ request. When using the returned prompt for a video, set `context_ir_enabled:
 false` to avoid a second IR charge.
 
 ### Estimates are budgets
+
+Global accounts use prepaid USD credit via Stripe. This version of the MCP
+server reports estimates and quota-derived fields such as `costCny` in CNY.
+Use [Global pricing](https://wanapi.ai/pricing) and your account's usage log
+to check USD charges.
 
 `wanapis_estimate_cost` takes the same native settings. Optional `group_ratio`
 (default `1`) is a **budget assumption**; it neither selects a generation group nor
@@ -197,7 +362,7 @@ and can be lower; a successful task refunds the difference. `pending_usage` mean
 that settlement has not completed, so `chargedCny` is null and the reservation is
 not the final price.
 
-Image 2.5 estimates are **tier precharges**, computed from quality × resolution ×
+GPT Image 2.5 and 2.6 estimates are **tier precharges**, computed from quality × resolution ×
 image count. Final actual usage may cost more: reference images, dimensions and
 prompt content can increase consumption, with an additional charge at settlement.
 A chosen low tier is not a final-price guarantee. Read `costCny` from the completed
@@ -206,18 +371,18 @@ task and the account usage logs for the amount actually billed.
 ## Notes worth knowing
 
 - **Async results stay out of the tool timeout.** Videos and async image adapters
-  (including Image 2.5) return a gateway task ID. Synchronous image adapters can
+  (including GPT Image 2.5 and 2.6) return a gateway task ID. Synchronous image adapters can
   take longer than the timeout most MCP clients enforce. For those adapters,
-  `generate_image` waits 50s for a fast result and otherwise hands back a
+  `wanapis_generate_image` waits 50s for a fast result and otherwise hands back a
   `job_id` while the request keeps running in the background. Either way the
   request is sent once and billed once. Local image jobs returned as a `job_id`
   remain queryable for 30 minutes from submission, so you can check the result first and then call
-  `check_task` again with `save_dir`, including after a download error. Jobs are
+  `wanapis_check_task` again with `save_dir`, including after a download error. Jobs are
   kept in memory and do not survive a server restart.
 - **Video URLs need your API key; image URLs do not.** Video results are served
   through the gateway's own media proxy, so opening one in a browser returns
   401 — don't hand the raw link to a user. Images come back as upstream CDN
-  links that anyone can open. `save_dir` on `check_task` sidesteps the
+  links that anyone can open. `save_dir` on `wanapis_check_task` sidesteps the
   difference by downloading either kind to disk.
 - **Result URLs expire** once the upstream result does (roughly 24h). Download
   what you want to keep.
@@ -230,7 +395,7 @@ task and the account usage logs for the amount actually billed.
   an agent's context window.
 - **The estimate is a budget, not a quote.** Upstreams don't always honour the
   exact request — a 4-second video came back as 5 seconds and was billed for 5.
-  Once a task finishes, `check_task` reports `costCny` (what was actually
+  Once a task finishes, `wanapis_check_task` reports `costCny` (what was actually
   charged) and `actual` (the specs really produced). H3 may report
   `billing.status: "pending_usage"` after the video succeeds; then `costCny` is
   null, `billing.reservedCny` is only a hold, and the final charge follows
@@ -251,8 +416,10 @@ Gateways without `media_capability_version` use the built-in compatibility profi
 
 ## Standalone Skill
 
-The canonical Skill is `plugins/wanapis-media/skills/wanapis-media`. Its CLI is
-zero-dependency and supports the same native options (hyphenated flags):
+The [standalone Skill](skills/wanapis-media.zip) uses the same environment
+variables as the MCP server. Run these commands from the extracted
+`wanapis-media` directory or `plugins/wanapis-media/skills/wanapis-media` in
+this repository. Its CLI has no dependencies and uses hyphenated flags.
 
 ```sh
 node scripts/wanapis.mjs estimate --model minimax-h3 --seconds 16 --fast-mode true

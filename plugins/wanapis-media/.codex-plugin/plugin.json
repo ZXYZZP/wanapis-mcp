@@ -1,13 +1,13 @@
 {
   "name": "wanapis-media",
-  "version": "0.2.0",
-  "description": "Generate images and video from inside Codex \u2014 including GPT Image 2.5, MiniMax H3 with multi-reference and 2K regeneration, and Seedance with local-file upload, verified model parameters, async results and public-price budget estimates through one WanAPIs key.",
+  "version": "0.3.0",
+  "description": "Generate images and video in Codex with one WanAPI key for wanapi.ai or wanapis.com. Check live prices, upload reference media and poll asynchronous tasks.",
   "author": {
-    "name": "WanAPIs",
-    "email": "support@wanapis.com",
-    "url": "https://wanapis.com/"
+    "name": "Portvane Labs",
+    "email": "support@wanapi.ai",
+    "url": "https://portvane.ai"
   },
-  "homepage": "https://wanapis.com/agents",
+  "homepage": "https://wanapi.ai",
   "license": "MIT",
   "keywords": [
     "image generation",
@@ -25,16 +25,16 @@
   "interface": {
     "displayName": "WanAPIs Media",
     "shortDescription": "Generate and edit images and video with cost estimates",
-    "longDescription": "Create images and video through verified WanAPIs adapters, including GPT Image 2.5 with independent quality and resolution, MiniMax H3 with multi-image/frame/video/audio references, upload, 2K regeneration, standalone prompt optimization, priority and IR options, and Seedance with local-file upload and reference media. The model list intersects the current public catalog with supported adapters. Budget estimates use public pricing and an assumed group multiplier; H3 reference media is shown as a reservation upper bound and pending settlement is not a final charge. Actual image usage can cost more. Completed tasks report billing status and the gateway's charged amount when settled.",
-    "developerName": "WanAPIs",
+    "longDescription": "Create images and video through verified WanAPI adapters, including GPT Image 2.5 and 2.6 with independent quality and resolution, MiniMax H3 with multi-image/frame/video/audio references, upload, 2K regeneration, standalone prompt optimization, priority and IR options, and Seedance with local-file upload and reference media. The model list intersects the current public catalog with supported adapters. Budget estimates use public pricing and an assumed group multiplier; H3 reference media is shown as a reservation upper bound and pending settlement is not a final charge. Actual image usage can cost more. Completed tasks report billing status and the gateway's charged amount when settled.",
+    "developerName": "Portvane Labs",
     "category": "Productivity",
     "capabilities": [
       "Read",
       "Write"
     ],
-    "websiteURL": "https://wanapis.com/agents",
-    "privacyPolicyURL": "https://wanapis.com/legal/privacy",
-    "termsOfServiceURL": "https://wanapis.com/legal/terms",
+    "websiteURL": "https://wanapi.ai",
+    "privacyPolicyURL": "https://wanapi.ai/legal/privacy",
+    "termsOfServiceURL": "https://wanapi.ai/legal/terms",
     "composerIcon": "./assets/wanapis.svg",
     "logo": "./assets/wanapis.svg",
     "logoDark": "./assets/wanapis-dark.svg",

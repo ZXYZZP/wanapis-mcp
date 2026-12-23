@@ -44,3 +44,10 @@ jobs:
           printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"ci","version":"0"}}}' \
             | WANAPIS_API_KEY=sk-dummy ./node_modules/.bin/wanapis-mcp \
             | grep -q '"name":"wanapis-mcp"' && echo "握手 OK"
+      - name: 安装后的 wanapi-agent 能离线输出 Global 指南
+        run: |
+          cd /tmp/installtest
+          # 复用单测的离线保护，任何 fetch 请求都会使进程失败。
+          export NODE_OPTIONS="--require=$GITHUB_WORKSPACE/test/helpers/agent-gateway.cjs"
+          GUIDE=$(./node_modules/.bin/wanapi-agent guide --site global)
+          grep -Fq 'https://api.wanapi.ai/v1' <<< "$GUIDE"

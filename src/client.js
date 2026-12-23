@@ -3,6 +3,7 @@ import { readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 
 const DEFAULT_BASE = 'https://api.wanapis.com';
+const MISSING_KEY = 'WANAPIS_API_KEY is required (or set WANAPI_API_KEY)';
 
 /** 网关的计费单位:¥1 = 500000 quota。任务响应里的 quota 按这个折人民币。 */
 const QUOTA_PER_CNY = 500000;
@@ -30,7 +31,7 @@ export class WanApisClient {
   }
 
   async #request(path, { method = 'GET', body, timeoutMs = 120000, authenticated = true } = {}) {
-    if (authenticated && !this.apiKey) throw new Error('WANAPIS_API_KEY is required');
+    if (authenticated && !this.apiKey) throw new Error(MISSING_KEY);
     const ctrl = new AbortController();
     const timer = setTimeout(() => ctrl.abort(), timeoutMs);
     try {
@@ -85,7 +86,7 @@ export class WanApisClient {
    * may bind to the first asset so a mixed set uses the same credential.
    */
   async uploadAsset(filePath, mediaType, bindingAssetId) {
-    if (!this.apiKey) throw new Error('WANAPIS_API_KEY is required');
+    if (!this.apiKey) throw new Error(MISSING_KEY);
     if (!['image', 'video', 'audio'].includes(mediaType)) throw new Error('media_type must be image, video or audio');
     const filename = path.basename(filePath);
     let buffer;
@@ -130,7 +131,7 @@ export class WanApisClient {
    * them. The URL never contains a provider name.
    */
   async uploadTemporaryMedia(filePath, mediaType, model) {
-    if (!this.apiKey) throw new Error('WANAPIS_API_KEY is required');
+    if (!this.apiKey) throw new Error(MISSING_KEY);
     if (!['image', 'video', 'audio'].includes(mediaType)) throw new Error('media_type must be image, video or audio');
     if (typeof model !== 'string' || !model.startsWith('seedance-')) throw new Error('model must be a Seedance model');
     const filename = path.basename(filePath);

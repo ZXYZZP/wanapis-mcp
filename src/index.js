@@ -18,12 +18,15 @@
  * 4. **生成前可估价**。estimate_cost 是竞品都没有的 —— 按量付费场景下，
  *    让 agent 先知道这次要花多少钱很实在。
  */
+import { readFileSync } from 'node:fs';
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { AjvJsonSchemaValidator } from '@modelcontextprotocol/sdk/validation/ajv';
 import {
   CallToolRequestSchema,
   ListToolsRequestSchema,
+  ListResourcesRequestSchema, ReadResourceRequestSchema,
+  ListPromptsRequestSchema, GetPromptRequestSchema, ErrorCode, McpError,
 } from '@modelcontextprotocol/sdk/types.js';
 import { WanApisClient, extractMediaUrls, taskStatus } from './client.js';
 import {
@@ -33,10 +36,16 @@ import {
 import { parseCatalog, listCatalogModels } from './catalog.js';
 import { buildCatalogBody, resolveMediaAdapter } from './media-contract.js';
 import { estimateCost } from './pricing.js';
+import { AgentError, PROFILE_NAME, ProfileStore, assertPublic } from './profiles.js';
+import { ORDER_ID } from './agent-client.js';
+import { runAgentTool } from './agent-operations.js';
+import {
+  renderOnboardingGuide, renderHttp402Guide, renderBootstrapPrompt, renderRecoveryPrompt,
+} from './agent-docs.js';
 
 const client = new WanApisClient({
-  apiKey: process.env.WANAPIS_API_KEY,
-  baseUrl: process.env.WANAPIS_BASE_URL,
+  apiKey: process.env.WANAPIS_API_KEY || process.env.WANAPI_API_KEY,
+  baseUrl: process.env.WANAPIS_BASE_URL || process.env.WANAPI_BASE_URL,
 });
 
 const isRemoteMedia = (value) => /^(https?:|data:)/i.test(value);
@@ -142,6 +151,49 @@ function mediaOptions(args) {
     firstFrame: first_frame, lastFrame: last_frame, referenceVideos: reference_videos,
     referenceAudio: reference_audio, generateAudio: generate_audio, returnLastFrame: return_last_frame };
 }
+
+const profileName = { type: 'string', pattern: PROFILE_NAME.source };
+const AGENT_TOOLS = [
+  {
+    name: 'provision_api_key',
+    description: 'Create and verify a new local WanAPI profile. Credentials stay private. Never overwrite a profile.',
+    inputSchema: {
+      type: 'object', additionalProperties: false, required: ['site', 'profile'],
+      properties: {
+        site: { type: 'string', enum: ['global', 'cn'] }, profile: profileName,
+        client_name: { type: 'string', pattern: PROFILE_NAME.source },
+        email: { type: 'string', format: 'email', maxLength: 50 },
+      },
+    },
+  },
+  {
+    name: 'create_topup',
+    description: 'Create a hosted checkout for human confirmation only. Never collect card details or pay automatically.',
+    inputSchema: {
+      type: 'object', additionalProperties: false, required: ['profile', 'amount', 'currency'],
+      properties: {
+        profile: profileName, currency: { type: 'string', enum: ['USD', 'CNY'] },
+        amount: { type: 'integer', description: 'Global USD cents (510, 1050, 1950) or mainland CNY fen (1000, 3000, 5000).' },
+      },
+    },
+  },
+  {
+    name: 'check_payment_status',
+    description: 'Check one order once with its original profile. Respect retry_after_seconds while pending.',
+    inputSchema: {
+      type: 'object', additionalProperties: false, required: ['profile', 'order_id'],
+      properties: { profile: profileName, order_id: { type: 'string', pattern: ORDER_ID.source } },
+    },
+  },
+  {
+    name: 'list_models',
+    description: 'List models accessible to a local profile. Join public pricing where available unless include_pricing is false.',
+    inputSchema: {
+      type: 'object', additionalProperties: false, required: ['profile'],
+      properties: { profile: profileName, include_pricing: { type: 'boolean' } },
+    },
+  },
+];
 
 const TOOLS = [
   {
@@ -319,17 +371,48 @@ const TOOLS = [
       properties: { kind: { type: 'string', enum: ['image', 'video', 'all'], default: 'all' } },
     },
   },
+  ...AGENT_TOOLS,
 ];
 
 // 低层 Server 只验证 tools/call 信封，不会执行工具声明的 inputSchema。
 const schemaValidator = new AjvJsonSchemaValidator();
 const inputValidators = new Map(TOOLS.map((tool) => [tool.name, schemaValidator.getValidator(tool.inputSchema)]));
 
-const ok = (obj) => ({ content: [{ type: 'text', text: JSON.stringify(obj, null, 2) }] });
-const fail = (msg) => ({
-  content: [{ type: 'text', text: JSON.stringify({ error: String(msg) }, null, 2) }],
-  isError: true,
-});
+const ok = (obj) => {
+  assertPublic(obj, [client.apiKey]);
+  return { content: [{ type: 'text', text: JSON.stringify(obj, null, 2) }] };
+};
+const fail = (msg) => {
+  let error = String(msg);
+  try { assertPublic(error, [client.apiKey]); } catch { error = 'Unsafe response withheld'; }
+  return { content: [{ type: 'text', text: JSON.stringify({ error }, null, 2) }], isError: true };
+};
+
+// Keep profile configuration lazy and isolated from the environment-key media tools.
+let profiles;
+const updatingProfiles = new Set();
+const paymentNotice = '付款必须由人类在托管收银台手动确认。聊天场景展示付款链接和国内二维码图片，终端优先打印 qr_ascii。禁止代填卡号或自动扣款。';
+
+async function callAgentTool(name, args) {
+  // Prevent two simultaneous calls from creating different accounts for one alias.
+  const mutating = name !== 'list_models';
+  if (mutating && updatingProfiles.has(args.profile)) return fail('Profile operation in progress. Retry later.');
+  if (mutating) updatingProfiles.add(args.profile);
+  try {
+    profiles ??= new ProfileStore({
+      storePath: process.env.WANAPIS_PROFILES_PATH, encryptionKey: process.env.WANAPIS_PROFILE_ENCRYPTION_KEY,
+    });
+    const result = await runAgentTool(profiles, name, args);
+    const response = ok(result);
+    response.structuredContent = result;
+    if (name === 'create_topup') response.content.push({ type: 'text', text: paymentNotice });
+    return response;
+  } catch (e) {
+    return fail(e instanceof AgentError ? e.message : 'Agent operation failed');
+  } finally {
+    if (mutating) updatingProfiles.delete(args.profile);
+  }
+}
 
 async function loadCatalog() {
   return parseCatalog(await client.pricing());
@@ -340,12 +423,68 @@ async function requireH3Workflow() {
   if (resolved.profile !== 'minimax-h3') throw new Error('The gateway does not advertise the H3 workflow');
 }
 
+const { version } = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
 const server = new Server(
-  { name: 'wanapis-mcp', version: '0.2.0' },
-  { capabilities: { tools: {} } }
+  { name: 'wanapis-mcp', version },
+  { capabilities: { tools: {}, resources: {}, prompts: {} } }
 );
 
 server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: TOOLS }));
+
+const resources = [
+  {
+    uri: 'wanapi://docs/onboarding-guide', name: 'WanAPI agent onboarding', mimeType: 'text/markdown',
+    render: renderOnboardingGuide,
+  },
+  {
+    uri: 'wanapi://docs/http-402-protocol', name: 'WanAPI HTTP 402 protocol', mimeType: 'text/markdown',
+    render: renderHttp402Guide,
+  },
+];
+const prompts = [
+  {
+    name: 'bootstrap_wanapi', description: 'Set up a WanAPI profile and guide a human through hosted checkout.',
+    arguments: [
+      { name: 'site', required: true, description: 'global or cn' },
+      { name: 'profile', required: false, description: 'Fresh local profile name' },
+    ],
+    render: renderBootstrapPrompt,
+  },
+  {
+    name: 'handle_insufficient_balance', description: 'Recover safely from insufficient balance or HTTP 402.',
+    arguments: [
+      { name: 'profile', required: true, description: 'Original local profile name' },
+      { name: 'order_id', required: false, description: 'Existing order, ord_ plus 32 lowercase hex digits' },
+    ],
+    render: renderRecoveryPrompt,
+  },
+];
+const describe = ({ render, ...metadata }) => metadata;
+server.setRequestHandler(ListResourcesRequestSchema, async () => ({ resources: resources.map(describe) }));
+server.setRequestHandler(ReadResourceRequestSchema, async ({ params: { uri } }) => {
+  const resource = resources.find((entry) => entry.uri === uri);
+  if (!resource) throw new McpError(-32002, 'Unknown WanAPI resource URI');
+  const text = resource.render({ site: 'all' });
+  assertPublic(text);
+  return { contents: [{ uri, mimeType: resource.mimeType, text }] };
+});
+server.setRequestHandler(ListPromptsRequestSchema, async () => ({ prompts: prompts.map(describe) }));
+// SDK validation errors can include untrusted argument names in their paths.
+const promptRequest = GetPromptRequestSchema.extend({ params: GetPromptRequestSchema.shape.params.catch(null) });
+server.setRequestHandler(promptRequest, async ({ params }) => {
+  const prompt = prompts.find((entry) => entry.name === params?.name);
+  if (!prompt) throw new McpError(ErrorCode.InvalidParams, 'Unknown WanAPI prompt or invalid parameters');
+  const args = params.arguments ?? {};
+  if (Object.keys(args).some((key) => !prompt.arguments.some((arg) => arg.name === key))) {
+    throw new McpError(ErrorCode.InvalidParams, 'Unexpected prompt argument');
+  }
+  try {
+    const text = prompt.render(args);
+    return { description: prompt.description, messages: [{ role: 'user', content: { type: 'text', text } }] };
+  } catch {
+    throw new McpError(ErrorCode.InvalidParams, 'Invalid prompt arguments. Check site, profile and order_id.');
+  }
+});
 
 server.setRequestHandler(CallToolRequestSchema, async (req) => {
   const { name, arguments: a = {} } = req.params;
@@ -353,6 +492,10 @@ server.setRequestHandler(CallToolRequestSchema, async (req) => {
     const validate = inputValidators.get(name);
     if (!validate) return fail(`unknown tool: ${name}`);
     const validation = validate(a);
+    if (AGENT_TOOLS.some((tool) => tool.name === name)) {
+      if (!validation.valid) return fail('Invalid arguments for ' + name + '. Check the tool input schema.');
+      return callAgentTool(name, a);
+    }
     if (!validation.valid) return fail(`invalid arguments: ${validation.errorMessage}`);
     pruneJobs();
 

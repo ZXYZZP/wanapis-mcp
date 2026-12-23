@@ -1,14 +1,81 @@
 ---
 name: wanapis-media
-description: Generate and edit images and video through WanAPIs, including GPT Image 2.5 Flare/Sunburst, MiniMax H3 with multi-image/frame/video/audio references, local uploads, 2K regeneration and standalone prompt optimization, plus Seedance, Veo, Kling, Midjourney, Seedream and Nano Banana. Use for generation, editing, model discovery and budget estimates. Handles verified native parameters, async polling, billing status and media downloads.
+description: Generate and edit images and video through WanAPIs, including GPT Image 2.5 Flare/Sunburst, MiniMax H3 with multi-image/frame/video/audio references, local uploads, 2K regeneration and standalone prompt optimization, plus Seedance, Veo, Kling, Midjourney, Seedream and Nano Banana. Use for model discovery, budget estimates, async polling, billing and media downloads. Covers WanAPI onboarding via MCP or wanapi-agent, human-confirmed checkout and HTTP 402 recovery.
 license: MIT
 ---
 
 # WanAPIs image and video generation
 
 Use the dependency-free CLI `node scripts/wanapis.mjs --help`. Generation and task
-queries require `WANAPIS_API_KEY`; public model listing and estimates use the
-unauthenticated pricing feed. `WANAPIS_BASE_URL` optionally selects another gateway.
+queries require `WANAPIS_API_KEY` or `WANAPI_API_KEY`. Public model listing and
+estimates use the unauthenticated pricing feed. For [WanAPI Global](https://wanapi.ai),
+set `WANAPIS_BASE_URL=https://api.wanapi.ai/v1` or use `WANAPI_BASE_URL`.
+Omitting both URLs selects [China Mainland](https://wanapis.com) at
+`https://api.wanapis.com`. Each nonempty `WANAPIS_*` value takes precedence
+over its `WANAPI_*` alias. Use a key from the selected site.
+
+## Account setup and top-ups with @wanapis/mcp
+
+Start MCP without a preconfigured API key using
+`npx -y --package=@wanapis/mcp wanapis-mcp`. The profile tools below
+are available where the Agent API is enabled. The bundled media script
+and `wanapis_*` tools still use their own environment credentials.
+
+| MCP entry | When to use it |
+|---|---|
+| Resource `wanapi://docs/onboarding-guide` | Read the offline setup steps and site-specific tiers. |
+| Resource `wanapi://docs/http-402-protocol` | Check the OpenAI and Anthropic envelopes and 403 fallback. |
+| Prompt `bootstrap_wanapi` | Supply `site` and optionally a fresh `profile`. |
+| Prompt `handle_insufficient_balance` | Supply the original `profile` and any existing `order_id`. |
+
+- Use `provision_api_key` with `site` (`global` or `cn`) and a fresh local
+  `profile` to open an account and verify the key. Keep using that profile.
+  If verification fails, use `list_models` to retry discovery. Missing public
+  prices are unknown. Set `include_pricing: false` to skip the price lookup.
+- When the user requests a top-up, call `create_topup` with the profile and
+  chosen tier. Send USD cents (510, 1050, 1950) for Global or CNY fen
+  (1000, 3000, 5000) for mainland. Show the returned link and mainland
+  QR image in chat. Prefer `qr_ascii` in terminals.
+- **Only the human confirms payment at the hosted checkout.** Never request
+  or fill in card details, confirm payment, or charge automatically.
+  Use `check_payment_status` with the same profile and `order_id` for one
+  check. Respect `Retry-After` (`retry_after_seconds`), otherwise wait 3, 6,
+  12 and then 15 seconds between checks. Stop on `paid`, `expired` or `failed`.
+  Never create a replacement order automatically.
+- Resume only on `paid` with `can_resume=true`. The human claims the account
+  from the checkout email. Show `account_claim_url` for help or resend.
+  Never request the emailed link or wait for claiming to resume an authorized task.
+
+Temporary credentials stay in MCP session memory by default. Keep the session
+alive through payment. The host can opt into AES-256-GCM encrypted storage
+with `WANAPIS_PROFILES_PATH` and `WANAPIS_PROFILE_ENCRYPTION_KEY`. Never echo
+credentials in chat or ask the user to paste them. Retry a disconnected
+creation with the same profile and arguments.
+
+### Shell-only onboarding
+
+Use `wanapi-agent` from `@wanapis/mcp` for profile operations. It is separate
+from this Skill's `scripts/wanapis.mjs`. Run `wanapi-agent guide --site all`
+offline or add `--format json`. For separate CLI calls the host must supply
+both storage variables above, with a private directory (0700), encrypted file
+(0600) and the same 32-byte hex key. Without them, use the in-memory MCP flow.
+
+Run each command separately, use the human's chosen tier and set `ORDER_ID`
+from the returned `order_id`. For mainland use `--site cn` and a CNY tier.
+
+```sh
+wanapi-agent onboard --site global --profile demo --json
+wanapi-agent models --profile demo --json
+wanapi-agent topup --profile demo --amount 510 --currency USD
+wanapi-agent status --profile demo --order "$ORDER_ID" --watch --max-wait 300 --json
+```
+
+Omit `--watch` for a single check. Exit 2 means still pending. Keep the
+order ID for later. Exit 0 means inspect the returned state before resuming.
+With `X-WanAPI-Payment: v0`, reuse a validated HTTP 402 `error.payment` order.
+Never infer an order from a 403 alone. After credit, retry at most once and
+only when the gateway rejected the original request before sending it upstream.
+Never replay a submitted job, started stream or request with uncertain delivery.
 
 ## Estimate before generation
 
