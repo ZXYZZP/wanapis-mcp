@@ -8,6 +8,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
+import { readFileSync } from 'node:fs';
 import { extractMediaUrls, taskStatus } from '../src/client.js';
 import { buildVideoBody, buildImageBody, submitPath, VIDEO_MODELS, IMAGE_MODELS } from '../src/models.js';
 
@@ -137,10 +138,14 @@ test('server 能完成 initialize 并注册 12 个工具', async () => {
   }) + '\n');
   child.stdin.write(JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'tools/list', params: {} }) + '\n');
 
-  for (let i = 0; i < 60 && !seen.has(2); i++) await new Promise((r) => setTimeout(r, 100));
+  for (let i = 0; i < 60 && (!seen.has(1) || !seen.has(2)); i++) await new Promise((r) => setTimeout(r, 100));
   child.kill();
 
-  assert.equal(seen.get(1)?.result?.serverInfo?.name, 'wanapis-mcp');
+  const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
+  const serverInfo = seen.get(1)?.result?.serverInfo;
+  assert.equal(serverInfo?.name, 'wanapis-mcp');
+  assert.equal(serverInfo.version, '0.3.0');
+  assert.equal(serverInfo.version, pkg.version);
   const tools = seen.get(2)?.result?.tools ?? [];
   assert.equal(tools.length, 12);
   assert.deepEqual(tools.map((t) => t.name).sort(), [

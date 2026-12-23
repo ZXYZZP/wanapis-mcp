@@ -18,6 +18,7 @@
  * 4. **生成前可估价**。estimate_cost 是竞品都没有的 —— 按量付费场景下，
  *    让 agent 先知道这次要花多少钱很实在。
  */
+import { readFileSync } from 'node:fs';
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { AjvJsonSchemaValidator } from '@modelcontextprotocol/sdk/validation/ajv';
@@ -422,8 +423,9 @@ async function requireH3Workflow() {
   if (resolved.profile !== 'minimax-h3') throw new Error('The gateway does not advertise the H3 workflow');
 }
 
+const { version } = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
 const server = new Server(
-  { name: 'wanapis-mcp', version: '0.2.0' },
+  { name: 'wanapis-mcp', version },
   { capabilities: { tools: {}, resources: {}, prompts: {} } }
 );
 
