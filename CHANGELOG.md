@@ -1,6 +1,12 @@
 # Changelog
 
-## Unreleased
+## 0.3.1 — 2026-12-24
+
+- Expand owner-authenticated temporary media upload (`POST /v1/media`) across all 16 supported video models (including `muse-video-2`, `seedance-2.6*`, `kling-v4*`, `happywan*`) and 6 async image models (`kling-image-v4`, `flux-3.1-image`, `minimax-h3-image*`, `mj-v9`, `seedream-5-5-beta`), while keeping `minimax-h3` on `/v1/videos/assets`.
+- Add `$0` readiness verification (`GET /v1/media/{id}`) and immediate gateway revocation (`DELETE /v1/media/{id}`) via `wanapis_upload_media` (`action: "verify" | "delete"`) and standalone `wanapis.mjs` (`verify-media` / `delete-media`), preserving the exact 12 MCP tools.
+- Auto-upload local image, video and audio reference files for `muse-video-2` and all supported temporary-media video/image models, sync `skills/wanapis-media.zip`, and document the 6-hour default TTL and upstream temporary retention boundary honestly.
+
+## 0.3.0 — 2026-12-23
 
 - Skill & MCP docs: add `seedance-2.6` (`720p`/`1080p`/`4k`, `4–30s`) and `seedance-2.6-flash` (`720p`/`1080p`, `4–30s`), plus REST notes for flat-rate `seedance-2.6-beta` and `seedance-2.6-flash-beta`. No client update is needed: 0.2.0 discovers, quotes and submits `seedance-2.6` and `seedance-2.6-flash` from the gateway catalog.
 - Skill model reference: add `gemini-nano-banana-3-ext` (flat-rate async image, 1K/2K/4K, reference-image editing; the gateway publishes its aspect field as `aspect_ratio`). No client update is needed.
