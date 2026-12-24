@@ -4,7 +4,9 @@
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { VIDEO_MODELS, IMAGE_MODELS, QUALITY, buildVideoBody, buildImageBody, buildRegenerationBody } from '../src/models.js';
 import { parseCatalog, listCatalogModels } from '../src/catalog.js';
 import { estimateCost } from '../src/pricing.js';
@@ -219,4 +221,21 @@ test('standalone CLI discovers, quotes and submits models introduced solely in t
   const image = cli(['image', 'new image', '--model', 'catalog-only-image', '--count', '2'],
     { model: 'catalog-only-image', prompt: 'new image', n: 2 }, env);
   assert.deepEqual(image.media, ['https://cdn.example/image.png']);
+});
+
+test('standalone CLI uploads, verifies and deletes authenticated temporary media', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'wanapis-skill-media-'));
+  try {
+    const file = join(dir, 'reference.png');
+    writeFileSync(file, Buffer.from('png fixture'));
+    const uploaded = cli(['upload', file, '--media-type', 'image', '--model', 'muse-video-2'], undefined, { CATALOG_SCENARIO: 'media-upload' });
+    assert.match(uploaded.id, /^media_[0-9a-f]{32}$/);
+    assert.equal(uploaded.url, `https://offline.example/v1/media/${uploaded.id}`);
+    const verified = cli(['verify-media', uploaded.id], undefined, { CATALOG_SCENARIO: 'media-upload' });
+    assert.equal(verified.status, 'ready');
+    const deleted = cli(['delete-media', uploaded.id], undefined, { CATALOG_SCENARIO: 'media-upload' });
+    assert.deepEqual(deleted, { id: uploaded.id, deleted: true });
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

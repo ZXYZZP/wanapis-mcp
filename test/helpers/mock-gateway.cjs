@@ -8,6 +8,7 @@ let imageReject;
 let downloadAttempts = 0;
 let uploadCount = 0;
 let catalogRevision = 1;
+const temporaryMedia = new Map();
 
 Date.now = () => realNow() + clockOffset;
 global.setTimeout = (callback, delay, ...args) => {
@@ -57,13 +58,30 @@ global.fetch = async (input, options = {}) => {
   if (url.origin === 'https://offline.example' && url.pathname === '/v1/media') {
     if (!(options.body instanceof FormData)) throw new Error('temporary media fixture expected multipart');
     uploadCount += 1;
-    return new Response(JSON.stringify({
-      id: `media_offline_${uploadCount}`,
-      url: `https://offline.example/v1/media/media_offline_${uploadCount}?expires=9999999999&signature=offline`,
+    const id = `media_${uploadCount.toString(16).padStart(32, '0')}`;
+    const media = {
+      id,
+      url: `https://offline.example/v1/media/${id}`,
       media_type: options.body.get('media_type'),
+      mime_type: options.body.get('file')?.type || 'application/octet-stream',
       bytes: options.body.get('file')?.size ?? 0,
+      status: 'ready',
       expires_at: 9999999999,
-    }));
+    };
+    temporaryMedia.set(id, media);
+    return new Response(JSON.stringify(media));
+  }
+  if (url.origin === 'https://offline.example' && /^\/v1\/media\/media_[0-9a-f]{32}$/.test(url.pathname) && ['GET', 'HEAD'].includes(options.method || 'GET')) {
+    const id = url.pathname.split('/').pop();
+    const media = temporaryMedia.get(id);
+    if (!media) return new Response(JSON.stringify({ message: 'not found' }), { status: 404 });
+    return new Response(options.method === 'HEAD' ? null : JSON.stringify(media));
+  }
+  if (url.origin === 'https://offline.example' && /^\/v1\/media\/media_[0-9a-f]{32}$/.test(url.pathname) && options.method === 'DELETE') {
+    const id = url.pathname.split('/').pop();
+    if (!temporaryMedia.has(id)) return new Response(JSON.stringify({ message: 'not found' }), { status: 404 });
+    temporaryMedia.delete(id);
+    return new Response(JSON.stringify({ id, deleted: true }));
   }
   if (url.origin === 'https://offline.example' && url.pathname === '/v1/videos/video-offline-1/regenerations') {
     return new Response(JSON.stringify({ id: 'regen-offline-1', task_id: 'regen-offline-1', status: 'queued', operation: 'regenerate' }));
@@ -92,6 +110,12 @@ global.fetch = async (input, options = {}) => {
     if (process.env.CATALOG_SCENARIO === 'empty') return new Response('{"success":true,"data":[]}');
     if (process.env.CATALOG_SCENARIO === 'abort') throw new Error('offline catalog connection failed');
     const catalog = structuredClone(require('./catalog.cjs'));
+    if (process.env.CATALOG_SCENARIO === 'media-upload') {
+      catalog.data.push(
+        { model_name: 'muse-video-2', model_price: 0.12, supported_endpoint_types: ['openai-video'], enable_groups: ['default'] },
+        { model_name: 'flux-3.1-image', model_price: 0.12, supported_endpoint_types: ['image-generation'], enable_groups: ['default'] },
+      );
+    }
     if (process.env.CATALOG_SCENARIO === 'missing-h3-meta') delete catalog.data.find((r) => r.model_name === 'minimax-h3').video_pricing_meta;
     return new Response(JSON.stringify(catalog));
   }

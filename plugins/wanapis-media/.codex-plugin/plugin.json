@@ -1,6 +1,6 @@
 {
   "name": "wanapis-media",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "Generate images and video in Codex with one WanAPI key for wanapi.ai or wanapis.com. Check live prices, upload reference media and poll asynchronous tasks.",
   "author": {
     "name": "Portvane Labs",

@@ -209,7 +209,7 @@ test('H3 local media is uploaded to an opaque asset before one generation submit
   assert.equal(JSON.stringify(body).includes(file), false);
 });
 
-test('Seedance local media is uploaded to a temporary public URL before one submit', async (t) => {
+test('Seedance local media is uploaded to an authenticated temporary gateway URL before one submit', async (t) => {
   const server = await startServer(t);
   const dir = await mkdtemp(path.join(tmpdir(), 'wanapis-mcp-seedance-upload-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
@@ -225,11 +225,11 @@ test('Seedance local media is uploaded to a temporary public URL before one subm
   assert.equal(server.operations[0].body.media_type, 'image');
   assert.equal(server.operations[1].path, '/v1/video/generations');
   const body = JSON.parse(server.operations[1].body);
-  assert.deepEqual(body.image_urls, ['https://offline.example/v1/media/media_offline_1?expires=9999999999&signature=offline']);
+  assert.deepEqual(body.image_urls, ['https://offline.example/v1/media/media_00000000000000000000000000000001']);
   assert.equal(JSON.stringify(body).includes(file), false);
 });
 
-test('upload_media with a Seedance model returns a temporary URL', async (t) => {
+test('upload_media with a Seedance model returns a temporary gateway URL', async (t) => {
   const server = await startServer(t);
   const dir = await mkdtemp(path.join(tmpdir(), 'wanapis-mcp-seedance-upload-tool-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
@@ -237,7 +237,7 @@ test('upload_media with a Seedance model returns a temporary URL', async (t) => 
   await writeFile(file, Buffer.from('offline video bytes'));
   const result = await server.call('wanapis_upload_media', { path: file, media_type: 'video', model: 'seedance-2.0' });
   assert.equal(result.isError, undefined, JSON.stringify(result.data));
-  assert.equal(result.data.url, 'https://offline.example/v1/media/media_offline_1?expires=9999999999&signature=offline');
+  assert.equal(result.data.url, 'https://offline.example/v1/media/media_00000000000000000000000000000001');
   assert.equal(server.operations[0].path, '/v1/media');
   assert.equal(server.operations[0].body.model, 'seedance-2.0');
   assert.equal(server.operations[0].body.media_type, 'video');
@@ -253,6 +253,63 @@ test('upload_media returns the opaque asset and reuses a binding', async (t) => 
   assert.equal(result.isError, undefined, JSON.stringify(result.data));
   assert.equal(result.data.asset_id, 'asset_offline_1');
   assert.equal(server.operations[0].body.binding_asset_id, 'asset_existing_1');
+});
+
+test('muse-video-2 uploads local PNG and WAV through temporary media and verifies/deletes a handle', async (t) => {
+  const server = await startServer(t, { CATALOG_SCENARIO: 'media-upload' });
+  const dir = await mkdtemp(path.join(tmpdir(), 'wanapis-muse2-upload-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const image = path.join(dir, 'character.png');
+  const audio = path.join(dir, 'rain.wav');
+  await writeFile(image, Buffer.from('png fixture'));
+  await writeFile(audio, Buffer.from('wav fixture'));
+  const uploadedImage = await server.call('wanapis_upload_media', { path: image, media_type: 'image', model: 'muse-video-2' });
+  const uploadedAudio = await server.call('wanapis_upload_media', { path: audio, media_type: 'audio', model: 'muse-video-2' });
+  assert.equal(uploadedImage.isError, undefined, JSON.stringify(uploadedImage.data));
+  assert.match(uploadedImage.data.id, /^media_[0-9a-f]{32}$/);
+  assert.equal(uploadedImage.data.mime_type, 'image/png');
+  assert.equal(uploadedAudio.data.mime_type, 'audio/wav');
+  const verified = await server.call('wanapis_upload_media', { action: 'verify', media_id: uploadedImage.data.id });
+  assert.equal(verified.data.status, 'ready');
+  assert.match(verified.data.note, /\$0/);
+  const deleted = await server.call('wanapis_upload_media', { action: 'delete', media_id: uploadedImage.data.id });
+  assert.deepEqual(deleted.data, { id: uploadedImage.data.id, deleted: true });
+  assert.deepEqual(server.operations.map((r) => [r.method, r.path]), [
+    ['POST', '/v1/media'], ['POST', '/v1/media'], ['GET', `/v1/media/${uploadedImage.data.id}`], ['DELETE', `/v1/media/${uploadedImage.data.id}`],
+  ]);
+});
+
+test('muse-video-2 auto-uploads local image and audio references', async (t) => {
+  const server = await startServer(t, { CATALOG_SCENARIO: 'media-upload' });
+  const dir = await mkdtemp(path.join(tmpdir(), 'wanapis-muse2-generation-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const image = path.join(dir, 'character.png');
+  const audio = path.join(dir, 'rain.wav');
+  await writeFile(image, Buffer.from('png fixture'));
+  await writeFile(audio, Buffer.from('wav fixture'));
+  const result = await server.call('wanapis_generate_video', {
+    model: 'muse-video-2', prompt: '@Image1 moves with @Audio1', seconds: 4,
+    reference_images: [image], reference_audio: [audio],
+  });
+  assert.equal(result.isError, undefined, JSON.stringify(result.data));
+  const body = JSON.parse(server.operations.at(-1).body);
+  assert.deepEqual(body.reference_images, ['https://offline.example/v1/media/media_00000000000000000000000000000001']);
+  assert.deepEqual(body.reference_audios, ['https://offline.example/v1/media/media_00000000000000000000000000000002']);
+});
+
+test('flux-3.1-image uploads a local reference for upload_media and image generation', async (t) => {
+  const server = await startServer(t, { CATALOG_SCENARIO: 'media-upload' });
+  const dir = await mkdtemp(path.join(tmpdir(), 'wanapis-flux-upload-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const image = path.join(dir, 'reference.png');
+  await writeFile(image, Buffer.from('png fixture'));
+  const uploaded = await server.call('wanapis_upload_media', { path: image, media_type: 'image', model: 'flux-3.1-image' });
+  assert.equal(uploaded.isError, undefined, JSON.stringify(uploaded.data));
+  const generated = await server.call('wanapis_generate_image', { model: 'flux-3.1-image', prompt: 'edit', reference_images: [image] });
+  assert.equal(generated.isError, undefined, JSON.stringify(generated.data));
+  assert.equal(server.operations.filter((r) => r.path === '/v1/media').length, 2);
+  const body = JSON.parse(server.operations.at(-1).body);
+  assert.equal(body.image_urls[0], 'https://offline.example/v1/media/media_00000000000000000000000000000002');
 });
 
 test('content regeneration submits the original prompt and references to the source path', async (t) => {
@@ -303,7 +360,7 @@ test('H3 media estimate uses the reference-video reservation upper bound', async
   assert.equal(result.data.breakdown.reference_video_reserved_seconds, 16);
 });
 
-test('Seedance media request uses the canonical apimart fields', async (t) => {
+test('Seedance media request uses the canonical reference fields', async (t) => {
   const server = await startServer(t);
   const result = await server.call('wanapis_generate_video', {
     model: 'seedance-2.0-mini', prompt: 'scene', quality: 'low', seconds: 4, aspect: '16:9',

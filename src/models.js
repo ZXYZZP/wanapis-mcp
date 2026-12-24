@@ -12,7 +12,12 @@ export const QUALITY = {
 };
 
 export const VIDEO_MODELS = {
+  'muse-video-2': { family: 'muse_v2', billing: 'per-second', note: '720p 视频；4–30 秒；最多 20 张图、5 个视频、5 段音频，媒体总数最多 20' },
   'muse-video-ext': { family: 'muse', billing: 'per-second', note: '720p 有声视频；2–10 秒，默认 10 秒；支持最多 9 张参考图' },
+  'seedance-2.6': { family: 'seedance26', billing: 'per-second', note: 'Seedance 2.6，720p/1080p/4k，4–30 秒；支持本地临时媒体' },
+  'seedance-2.6-flash': { family: 'seedance26_flash', billing: 'per-second', note: 'Seedance 2.6 Flash，720p/1080p，4–30 秒；支持本地临时媒体' },
+  'seedance-2.6-beta': { family: 'seedance26', billing: 'per-second', note: 'Seedance 2.6 Beta，支持本地临时媒体' },
+  'seedance-2.6-flash-beta': { family: 'seedance26_flash', billing: 'per-second', note: 'Seedance 2.6 Flash Beta，支持本地临时媒体' },
   'seedance-2-5-flash': { family: 'seedance_flash', billing: 'per-second', note: 'Seedance 2.5 极速版，480p/720p，4–30秒，支持 10 图/5 视频/5 音频参考' },
   'seedance-2.5': { family: 'seedance', billing: 'per-second', note: '最新一代，画质与一致性最好' },
   'seedance-2.0': { family: 'seedance', billing: 'per-second', note: '标准版，质量优先' },
@@ -23,13 +28,25 @@ export const VIDEO_MODELS = {
   'veo3.1-lite': { family: 'veo', billing: 'per-call', note: 'Veo 3.1 最低价' },
   'kling-v3': { family: 'kling', billing: 'per-second', note: '可灵 v3，人物动作最自然' },
   'kling-v2-6': { family: 'kling', billing: 'per-second', note: '可灵 2.6，性价比档' },
+  'kling-v4': { family: 'reference-video', billing: 'per-second', note: '可灵 v4，支持图像、视频和音频参考' },
+  'kling-v4-flash': { family: 'reference-video', billing: 'per-second', note: '可灵 v4 Flash，支持图像和视频参考' },
+  'kling-v4.5-preview': { family: 'reference-video', billing: 'per-second', note: '可灵 v4.5 Preview，支持首尾帧图像参考' },
   viduq3: { family: 'vidu', billing: 'per-second', note: 'Vidu Q3' },
   'happyhorse-1.0': { family: 'wan', billing: 'per-second', note: '阿里 ATH' },
+  happywan: { family: 'reference-video', billing: 'per-second', note: 'Happywan，支持图像、视频和音频参考' },
+  'happywan-prime': { family: 'reference-video', billing: 'per-second', note: 'Happywan Prime，支持图像、视频和音频参考' },
+  'happywan-beta': { family: 'reference-video', billing: 'per-second', note: 'Happywan Beta，支持图像、视频和音频参考' },
   'grok-video': { family: 'seedance', billing: 'per-second', note: 'xAI，固定 6 秒' },
   'minimax-h3': { family: 'h3', billing: 'per-second', note: '4–30秒；2K至多15秒；默认4秒768P、IR开启' },
 };
 
 export const IMAGE_MODELS = {
+  'kling-image-v4': { family: 'temporary-image', async: true, note: '可灵图像 v4，支持临时媒体上传' },
+  'flux-3.1-image': { family: 'temporary-image', async: true, note: 'Flux 3.1 Image，支持临时媒体上传' },
+  'minimax-h3-image': { family: 'temporary-image', async: true, note: 'MiniMax H3 Image，支持临时媒体上传' },
+  'minimax-h3-image-highspeed': { family: 'temporary-image', async: true, note: 'MiniMax H3 Image Highspeed，支持临时媒体上传' },
+  'mj-v9': { family: 'temporary-image', async: true, note: 'MJ v9，支持临时媒体上传' },
+  'seedream-5-5-beta': { family: 'temporary-image', async: true, note: 'Seedream 5.5 Beta，支持临时媒体上传' },
   'gpt-image-2': { family: 'gptimage', async: false, note: '主力模型，同步返回' },
   'gpt-image-2-official': { family: 'gptimage', async: true, note: '异步高清，支持 quality/resolution 分档' },
   'seedream-5-5': { family: 'seedream', async: true, note: 'Seedream 5.5，1K/2K，支持透明背景与分层' },
@@ -52,6 +69,20 @@ export const H3_RATIOS = ['21:9', '16:9', '4:3', '1:1', '3:4', '9:16'];
 export const H3_MAX_IMAGES = 9;
 export const H3_MAX_REFERENCE_VIDEOS = 3;
 export const H3_MAX_REFERENCE_AUDIO = 3;
+export const TEMPORARY_MEDIA_VIDEO_MODELS = [
+  'muse-video-2', 'seedance-2.6', 'seedance-2.6-flash', 'seedance-2.6-beta',
+  'seedance-2.6-flash-beta', 'seedance-2.5', 'seedance-2-5-flash', 'seedance-2.0',
+  'seedance-2.0-fast', 'seedance-2.0-mini', 'kling-v4', 'kling-v4-flash',
+  'kling-v4.5-preview', 'happywan', 'happywan-prime', 'happywan-beta',
+];
+export const TEMPORARY_MEDIA_IMAGE_MODELS = [
+  'kling-image-v4', 'flux-3.1-image', 'minimax-h3-image',
+  'minimax-h3-image-highspeed', 'mj-v9', 'seedream-5-5-beta',
+];
+const TEMPORARY_MEDIA_MODELS = new Set([...TEMPORARY_MEDIA_VIDEO_MODELS, ...TEMPORARY_MEDIA_IMAGE_MODELS]);
+export function supportsTemporaryMediaUpload(model) {
+  return typeof model === 'string' && TEMPORARY_MEDIA_MODELS.has(model);
+}
 const LEGACY_QUALITIES = ['low', 'medium', 'high'];
 
 function choice(value, allowed, field) {
@@ -128,6 +159,19 @@ function seedanceMedia(options = {}, model = 'seedance-2.0') {
   return { referenceImages, referenceVideos, referenceAudio, firstFrame, lastFrame, imageCount };
 }
 
+function modernReferenceMedia(options = {}, { maxImages, maxVideos, maxAudios, maxCombined = Infinity }) {
+  const referenceImages = mediaList(options.referenceImages, 'reference_images');
+  const referenceVideos = mediaList(options.referenceVideos, 'reference_videos');
+  const referenceAudio = mediaList(options.referenceAudio, 'reference_audio');
+  if (referenceImages.length > maxImages) throw new Error(`Model accepts at most ${maxImages} reference images`);
+  if (referenceVideos.length > maxVideos) throw new Error(`Model accepts at most ${maxVideos} reference videos`);
+  if (referenceAudio.length > maxAudios) throw new Error(`Model accepts at most ${maxAudios} audio clips`);
+  if (referenceImages.length + referenceVideos.length + referenceAudio.length > maxCombined) {
+    throw new Error(`Model accepts at most ${maxCombined} reference media items combined`);
+  }
+  return { referenceImages, referenceVideos, referenceAudio };
+}
+
 function seedanceBoolean(value, field) {
   if (value === undefined) return undefined;
   if (typeof value !== 'boolean') throw new Error(`${field} must be a boolean`);
@@ -167,6 +211,19 @@ export function normalizeImageOptions(model, options = {}) {
   if (!spec) throw new Error(`unknown image model: ${model}`);
   unsupported(options, ['seconds', 'ratio', 'fast_mode', 'context_ir_enabled', 'imageUrl'], model);
   const refs = imageReferences(options.referenceImages);
+  if (spec.family === 'temporary-image') {
+    unsupported(options, ['seconds', 'ratio', 'fast_mode', 'context_ir_enabled', 'imageUrl'], model);
+    if (options.count !== undefined && options.count !== 1) throw new Error(`count is not supported for ${model}; use 1`);
+    if (options.quality !== undefined) text(options.quality, 'quality');
+    if (options.resolution !== undefined) text(options.resolution, 'resolution');
+    if (options.aspect !== undefined) text(options.aspect, 'aspect');
+    return {
+      ...(options.quality !== undefined ? { quality: options.quality } : {}),
+      ...(options.resolution !== undefined ? { resolution: options.resolution } : {}),
+      ...(options.aspect !== undefined ? { aspect: options.aspect } : {}),
+      ...(refs !== undefined ? { referenceImages: refs } : {}),
+    };
+  }
   if (spec.family === 'gptimage25') {
     if (options.aspect !== undefined && options.size !== undefined && options.aspect !== options.size) {
       throw new Error('size and aspect conflict; supply only one image size');
@@ -229,6 +286,19 @@ export function normalizeVideoOptions(model, options = {}) {
     return { seconds, resolution, ...(aspect !== undefined ? { aspect: choice(aspect, MUSE_ASPECTS, 'aspect') } : {}),
       ...(referenceImages.length ? { referenceImages } : {}) };
   }
+  if (spec.family === 'muse_v2') {
+    unsupported(options, ['quality', 'size', 'count', 'fast_mode', 'context_ir_enabled', 'firstFrame', 'lastFrame', 'imageUrl', 'returnLastFrame', 'seed'], model);
+    const seconds = positiveInteger(options.seconds ?? 10, 'seconds');
+    if (seconds < 4 || seconds > 30) throw new Error('Muse Video 2 seconds must be 4–30');
+    const resolution = choice(options.resolution ?? '720p', ['720p'], 'resolution');
+    const media = modernReferenceMedia(options, { maxImages: 20, maxVideos: 5, maxAudios: 5, maxCombined: 20 });
+    if (options.ratio !== undefined && options.aspect !== undefined && options.ratio !== options.aspect) throw new Error('ratio and aspect conflict');
+    const aspect = options.aspect ?? options.ratio;
+    return {
+      seconds, resolution, ...(aspect !== undefined ? { aspect: text(aspect, 'aspect') } : {}), ...media,
+      ...(options.generateAudio !== undefined ? { generateAudio: seedanceBoolean(options.generateAudio, 'generate_audio') } : {}),
+    };
+  }
   if (spec.family === 'h3') {
     if (options.quality !== undefined) throw new Error('minimax-h3 uses resolution, not quality');
     if (options.aspect !== undefined && options.ratio !== undefined && options.aspect !== options.ratio) {
@@ -253,7 +323,25 @@ export function normalizeVideoOptions(model, options = {}) {
       ...(media.referenceAudio.length ? { referenceAudio: media.referenceAudio } : {}),
     };
   }
-  if (isSeedanceModel(model)) {
+  if (spec.family === 'seedance26' || spec.family === 'seedance26_flash') {
+    unsupported(options, ['quality', 'ratio', 'fast_mode', 'context_ir_enabled'], model);
+    const resolutions = spec.family === 'seedance26_flash' ? ['720p', '1080p'] : ['720p', '1080p', '4k'];
+    const resolution = choice(options.resolution ?? '720p', resolutions, 'resolution');
+    const seconds = options.seconds === undefined ? 5 : positiveInteger(options.seconds, 'seconds');
+    if (seconds < 4 || seconds > 30) throw new Error(`${model} seconds must be 4–30`);
+    const media = modernReferenceMedia(options, { maxImages: spec.family === 'seedance26_flash' ? 10 : 16, maxVideos: 5, maxAudios: 5, maxCombined: 20 });
+    let aspect = options.aspect;
+    if (options.size !== undefined) {
+      if (aspect !== undefined && aspect !== options.size) throw new Error('size and aspect conflict');
+      aspect = options.size;
+    }
+    if (aspect !== undefined) text(aspect, 'aspect');
+    return { resolution, seconds, ...(aspect !== undefined ? { aspect } : {}), ...media,
+      ...(options.generateAudio !== undefined ? { generateAudio: seedanceBoolean(options.generateAudio, 'generate_audio') } : {}),
+      ...(options.returnLastFrame !== undefined ? { returnLastFrame: seedanceBoolean(options.returnLastFrame, 'return_last_frame') } : {}),
+      ...(options.seed !== undefined ? { seed: seedanceSeed(options.seed) } : {}) };
+  }
+  if (isSeedanceModel(model) && spec.family !== 'seedance26' && spec.family !== 'seedance26_flash') {
     unsupported(options, ['resolution', 'ratio', 'fast_mode', 'context_ir_enabled'], model);
     const limits = seedanceLimits(model);
     const media = seedanceMedia(options, model);
@@ -280,6 +368,21 @@ export function normalizeVideoOptions(model, options = {}) {
       ...(options.seed !== undefined ? { seed: seedanceSeed(options.seed) } : {}),
     };
   }
+  if (spec.family === 'reference-video') {
+    unsupported(options, ['resolution', 'ratio', 'fast_mode', 'context_ir_enabled', 'firstFrame', 'lastFrame'], model);
+    const media = modernReferenceMedia(options, { maxImages: 20, maxVideos: 5, maxAudios: 5, maxCombined: 20 });
+    const quality = choice(options.quality ?? 'medium', LEGACY_QUALITIES, 'quality');
+    const seconds = options.seconds === undefined ? 5 : positiveInteger(options.seconds, 'seconds');
+    if (seconds < 1 || seconds > 30) throw new Error(`${model} seconds must be 1–30`);
+    let aspect = options.aspect;
+    if (options.size !== undefined) {
+      if (aspect !== undefined && aspect !== options.size) throw new Error('size and aspect conflict');
+      aspect = options.size;
+    }
+    if (aspect !== undefined) text(aspect, 'aspect');
+    return { quality, seconds, ...(aspect !== undefined ? { aspect } : {}), ...media,
+      ...(options.imageUrl !== undefined ? { imageUrl: text(options.imageUrl, 'image_url') } : {}) };
+  }
   unsupported(options, ['count', 'size', 'referenceImages', 'firstFrame', 'lastFrame', 'referenceVideos', 'referenceAudio'], model);
   unsupported(options, ['resolution', 'ratio', 'fast_mode', 'context_ir_enabled'], model);
   return {
@@ -298,6 +401,14 @@ export function buildVideoBody(model, options = {}) {
       ...(settings.aspect ? { aspect_ratio: settings.aspect } : {}),
       ...(settings.referenceImages ? { image_urls: settings.referenceImages } : {}) };
   }
+  if (spec.family === 'muse_v2') {
+    return { model, prompt: text(options.prompt, 'prompt'), duration: settings.seconds, resolution: settings.resolution,
+      ...(settings.aspect ? { aspect_ratio: settings.aspect } : {}),
+      ...(settings.generateAudio !== undefined ? { generate_audio: settings.generateAudio } : {}),
+      ...(settings.referenceImages.length ? { reference_images: settings.referenceImages } : {}),
+      ...(settings.referenceVideos.length ? { reference_videos: settings.referenceVideos } : {}),
+      ...(settings.referenceAudio.length ? { reference_audios: settings.referenceAudio } : {}) };
+  }
   if (spec.family === 'h3') {
     text(options.prompt, 'prompt');
     const { imageUrl, referenceImages, firstFrame, lastFrame, referenceVideos, referenceAudio, ...native } = settings;
@@ -308,7 +419,7 @@ export function buildVideoBody(model, options = {}) {
     return { model, prompt: options.prompt, ...native,
       ...(imageUrl !== undefined ? { input_reference: { image_url: imageUrl } } : {}) };
   }
-  if (isSeedanceModel(model)) {
+  if (isSeedanceModel(model) && spec.family !== 'seedance26' && spec.family !== 'seedance26_flash') {
     text(options.prompt, 'prompt');
     const body = {
       model,
@@ -331,6 +442,27 @@ export function buildVideoBody(model, options = {}) {
     if (settings.generateAudio !== undefined) body.generate_audio = settings.generateAudio;
     if (settings.returnLastFrame !== undefined) body.return_last_frame = settings.returnLastFrame;
     if (settings.seed !== undefined) body.seed = settings.seed;
+    return body;
+  }
+  if (spec.family === 'seedance26' || spec.family === 'seedance26_flash') {
+    text(options.prompt, 'prompt');
+    const body = { model, prompt: options.prompt, resolution: settings.resolution, duration: settings.seconds };
+    if (settings.aspect) body.size = settings.aspect;
+    if (settings.referenceImages.length) body.reference_images = settings.referenceImages;
+    if (settings.referenceVideos.length) body.reference_videos = settings.referenceVideos;
+    if (settings.referenceAudio.length) body.reference_audios = settings.referenceAudio;
+    if (settings.generateAudio !== undefined) body.generate_audio = settings.generateAudio;
+    if (settings.returnLastFrame !== undefined) body.return_last_frame = settings.returnLastFrame;
+    if (settings.seed !== undefined) body.seed = settings.seed;
+    return body;
+  }
+  if (spec.family === 'reference-video') {
+    const body = { model, prompt: text(options.prompt, 'prompt'), resolution: QUALITY.seedance[settings.quality], duration: settings.seconds };
+    if (settings.aspect) body.aspect_ratio = settings.aspect;
+    if (settings.imageUrl) body.image_urls = [settings.imageUrl];
+    if (settings.referenceImages.length) body.reference_images = settings.referenceImages;
+    if (settings.referenceVideos.length) body.reference_videos = settings.referenceVideos;
+    if (settings.referenceAudio.length) body.reference_audios = settings.referenceAudio;
     return body;
   }
   const body = { model, prompt: options.prompt };
@@ -385,6 +517,10 @@ export function buildImageBody(model, options = {}) {
     if (settings.aspect) flags.push(`--ar ${settings.aspect}`);
     if (settings.quality === 'low') flags.push('--q .25');
     if (flags.length) body.prompt = `${options.prompt} ${flags.join(' ')}`;
+  } else if (spec.family === 'temporary-image') {
+    if (settings.quality !== undefined) body.quality = settings.quality;
+    if (settings.resolution !== undefined) body.resolution = settings.resolution;
+    if (settings.aspect !== undefined) body.size = settings.aspect;
   } else {
     const q = QUALITY[spec.family]?.[settings.quality];
     if (q) body.resolution = q;
@@ -412,6 +548,23 @@ export function modelCapabilities(model) {
     max_reference_images: 9, max_reference_image_bytes_total: MUSE_IMAGE_LIMIT, audio: 'always_on',
     billing: 'per_second', defaults: { resolution: '720p', seconds: 10 },
   };
+  if (video?.family === 'muse_v2') return {
+    resolution: ['720p'], seconds: { minimum: 4, maximum: 30 },
+    max_reference_images: 20, max_reference_videos: 5, max_reference_audios: 5,
+    max_reference_media: 20, reference_fields: ['reference_images', 'reference_videos', 'reference_audios'],
+    generate_audio: true, upload: true, billing: 'per_second', defaults: { resolution: '720p', seconds: 10 },
+  };
+  if (video?.family === 'seedance26' || video?.family === 'seedance26_flash') {
+    const resolutions = video.family === 'seedance26_flash' ? ['720p', '1080p'] : ['720p', '1080p', '4k'];
+    const maxImages = video.family === 'seedance26_flash' ? 10 : 16;
+    return {
+      resolution: resolutions, seconds: { minimum: 4, maximum: 30 },
+      max_reference_images: maxImages, max_reference_videos: 5, max_reference_audios: 5,
+      max_reference_media: 20, reference_fields: ['reference_images', 'reference_videos', 'reference_audios'],
+      frame_roles: ['first_frame', 'last_frame'], generate_audio: true, return_last_frame: true, seed: true,
+      upload: true, billing: 'per_second', defaults: { resolution: '720p', seconds: 5 },
+    };
+  }
   if (video?.family === 'h3') return {
     resolution: H3_RESOLUTIONS, ratio: H3_RATIOS, seconds: { minimum: 4, maximum: 30, maximum_at_2K: 15 },
     max_reference_images: H3_MAX_IMAGES, max_reference_videos: H3_MAX_REFERENCE_VIDEOS,
@@ -433,5 +586,15 @@ export function modelCapabilities(model) {
       defaults: { quality: 'medium', seconds: 5 },
     };
   }
+  if (video?.family === 'reference-video') return {
+    quality: LEGACY_QUALITIES, seconds: { minimum: 1, maximum: 30 },
+    max_reference_images: 20, max_reference_videos: 5, max_reference_audios: 5,
+    max_reference_media: 20, reference_fields: ['reference_images', 'reference_videos', 'reference_audios'],
+    upload: true, billing: 'per_second', defaults: { quality: 'medium', seconds: 5 },
+  };
+  if (image?.family === 'temporary-image') return {
+    references: true, reference_fields: ['reference_images'], upload: true,
+    async: true, defaults: {}, billing: 'per_image',
+  };
   return { quality: LEGACY_QUALITIES, defaults: { quality: 'medium', ...(video ? { seconds: 5 } : {}) } };
 }
