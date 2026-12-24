@@ -2,9 +2,9 @@
 
 **Zero-login Agent Onboarding + HTTP 402 Hosted Checkout + Multi-modal (Text/Image/Video) in one MCP**
 
-Start without a login or a preconfigured key. [WanAPI](https://wanapi.ai) gives you one prepaid balance across 140+ live text, image and video models. You confirm each top-up at a hosted checkout with Stripe (Global, USD) or Alipay ([China Mainland](https://wanapis.com)). The agent never tops up automatically.
+Start without a login or a preconfigured key. [WanAPI](https://wanapi.ai) gives you one prepaid balance across 170+ live text, image and video models. You confirm each top-up at a hosted checkout with Stripe (Global, USD) or Alipay ([China Mainland](https://wanapis.com)). The agent never tops up automatically.
 
-The official npm release `@wanapis/mcp@0.3.0`, maintained by [Portvane Labs](https://portvane.ai), includes **12 tools, 2 offline Resources, 2 offline Prompts** and the `wanapi-agent` CLI. Use MCP to optimize video prompts, generate images and animate stills. For general text generation, use WanAPI's OpenAI-compatible API.
+The official npm release `@wanapis/mcp@0.3.1`, maintained by [Portvane Labs](https://portvane.ai), includes **12 tools, 2 offline Resources, 2 offline Prompts** and the `wanapi-agent` CLI. Use MCP to optimize video prompts, generate images and animate stills. For general text generation, use WanAPI's OpenAI-compatible API.
 
 [Pricing](https://wanapi.ai/pricing) · [Multimodal API pricing](https://wanapi.ai/compare/multimodal-api-pricing) · [Agent onboarding](https://wanapi.ai/docs/agent-onboarding) · [HTTP 402 guide](https://wanapi.ai/guides/agent-http-402-payments) · [Service status](https://status.wanapi.ai) · [llms.txt](https://wanapi.ai/llms.txt) · [wanapi-quickstarts](https://github.com/ZXYZZP/wanapi-quickstarts)
 
@@ -189,11 +189,12 @@ and create an `assets/` directory in your project.
    `task_id` with `wanapis_check_task` and `kind: "image"`. Set `save_dir` to
    the absolute path of `assets/` and show me the saved image for review.”
 3. **Upload the approved image.** “Pass the saved file's `path` to
-   `wanapis_upload_media` with `media_type: "image"` and `model: "seedance-2.0"`.
-   Keep the temporary signed URL.” The model here selects the free Seedance
-   upload endpoint (`POST /v1/media`). You choose the video model in the next step.
+   `wanapis_upload_media` with `media_type: "image"` and `model: "seedance-2.6-flash"`.
+   Keep the owner-authenticated temporary gateway URL.” That uploads to the free
+   `POST /v1/media` endpoint (six-hour default TTL, with `$0` `verify` and `delete`
+   revocation).
 4. **Animate.** “Call `wanapis_generate_video` with `seedance-2.6-flash`,
-   `resolution: "720p"`, `seconds: 4` and `aspect: "16:9"`. Put the signed URL
+   `resolution: "720p"`, `seconds: 4` and `aspect: "16:9"`. Put that gateway URL
    in `reference_images`. Let the boat rock gently as ripples spread, keeping
    the camera still.”
 5. **Download and check billing.** “Poll the video `task_id` with
