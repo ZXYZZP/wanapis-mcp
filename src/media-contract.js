@@ -1,4 +1,4 @@
-import { IMAGE_MODELS, VIDEO_MODELS, buildImageBody, buildVideoBody, submitPath } from './models.js';
+import { IMAGE_MODELS, VIDEO_MODELS, buildImageBody, buildVideoBody, submitPath, supportsTemporaryMediaUpload } from './models.js';
 
 // Catalog data selects from these native fields and local routes; it cannot define a
 // request URL, authentication, executable code, body template, or arbitrary mapping.
@@ -14,6 +14,7 @@ const MEDIA_FIELDS = {
 const MEDIA_INPUTS = {
   seconds: 'seconds', quality: 'quality', resolution: 'resolution', count: 'count', aspect: 'aspect',
   size: 'aspect', ratio: 'aspect', imageUrl: 'reference_images', referenceImages: 'reference_images', generateAudio: 'generate_audio',
+  referenceVideos: 'reference_videos', referenceAudio: 'reference_audios',
 };
 const MEDIA_IMAGE_MAX = 16;
 const MEDIA_BYTE_MAX = 32 * 1024 * 1024;
@@ -140,14 +141,27 @@ export function normalizeCatalogOptions(resolved, options = {}) {
   const settings = {};
   for (const [option, raw] of Object.entries(options)) {
     if (raw === undefined || option === 'prompt') continue;
-    if (!mediaOwn(MEDIA_INPUTS, option) || !mediaOwn(parameters, MEDIA_INPUTS[option])) throw new Error(`${option} is not supported for ${resolved.model}`);
+    const temporaryReference = resolved.kind === 'video' && supportsTemporaryMediaUpload(resolved.model) && (
+      (option === 'referenceVideos' && resolved.model !== 'kling-v4.5-preview') ||
+      (option === 'referenceAudio' && resolved.model !== 'kling-v4-flash' && resolved.model !== 'kling-v4.5-preview')
+    );
+    if (!mediaOwn(MEDIA_INPUTS, option) || (!temporaryReference && !mediaOwn(parameters, MEDIA_INPUTS[option]))) {
+      throw new Error(`${option} is not supported for ${resolved.model}`);
+    }
     // Some clients always include the multi-image option as []. It does not compete
     // with the single image_url alias, irrespective of the object's property order.
     if (option === 'referenceImages' && Array.isArray(raw) && raw.length === 0 && mediaOwn(options, 'imageUrl') && options.imageUrl !== undefined) continue;
     const name = MEDIA_INPUTS[option];
     const value = option === 'imageUrl' ? [raw] : raw;
     if (mediaOwn(settings, name) && settings[name] !== value) throw new Error(`Conflicting options for ${name}`);
-    settings[name] = value;
+    if (temporaryReference) {
+      if (!Array.isArray(value) || value.some((item) => typeof item !== 'string' || !item.trim())) {
+        throw new Error(`${option} must be an array of non-empty strings`);
+      }
+      settings[name] = value;
+    } else {
+      settings[name] = value;
+    }
   }
   for (const [name, p] of Object.entries(parameters)) {
     const value = mediaOwn(settings, name) ? settings[name] : (mediaOwn(p, 'default') ? p.default : undefined);
@@ -268,7 +282,8 @@ export function buildCatalogBody(resolved, model, options = {}) {
   if (!catalogQuote(resolved, settings, 1)) throw new Error('Cannot submit: selected media price is missing or invalid');
   const body = { model, prompt: options.prompt };
   for (const [semantic, value] of Object.entries(settings)) {
-    body[resolved.parameters[semantic].field] = value;
+    if (semantic === 'reference_videos' || semantic === 'reference_audios') body[semantic] = value;
+    else body[resolved.parameters[semantic].field] = value;
   }
   return body;
 }

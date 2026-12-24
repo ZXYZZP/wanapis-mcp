@@ -1,6 +1,7 @@
 /** WanAPIs HTTP 客户端。只做传输与信封解析，参数翻译在 models.js。 */
 import { readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import { supportsTemporaryMediaUpload } from './models.js';
 
 const DEFAULT_BASE = 'https://api.wanapis.com';
 const MISSING_KEY = 'WANAPIS_API_KEY is required (or set WANAPI_API_KEY)';
@@ -10,9 +11,8 @@ const QUOTA_PER_CNY = 500000;
 
 const UPLOAD_MIME = {
   '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp',
-  '.heic': 'image/heic', '.heif': 'image/heif',
-  '.mp4': 'video/mp4', '.mov': 'video/quicktime', '.webm': 'video/webm',
-  '.mp3': 'audio/mpeg', '.wav': 'audio/wav', '.m4a': 'audio/mp4',
+  '.mp4': 'video/mp4', '.mov': 'video/quicktime',
+  '.mp3': 'audio/mpeg', '.wav': 'audio/wav', '.m4a': 'audio/mp4', '.aac': 'audio/aac',
 };
 const UPLOAD_LIMITS = { image: 30 << 20, video: 31 << 20, audio: 15 << 20 };
 
@@ -125,15 +125,19 @@ export class WanApisClient {
   }
 
   /**
-   * Upload one local file for a Seedance generation and return a signed,
-   * expiring public URL. Unlike H3, the upstream only accepts public URLs, so
-   * the gateway keeps the bytes for a bounded time and lets the upstream fetch
-   * them. The URL never contains a provider name.
+   * Upload one local file to the owner-authenticated temporary media gateway.
+   * The returned URL has a six-hour default TTL, requires the owner's Bearer
+   * key for GET/HEAD, supports $0 readiness verification and DELETE revocation,
+   * and returns 401 to unauthenticated callers. Files are relayed to temporary
+   * inference storage while the generation is processed.
    */
   async uploadTemporaryMedia(filePath, mediaType, model) {
     if (!this.apiKey) throw new Error(MISSING_KEY);
     if (!['image', 'video', 'audio'].includes(mediaType)) throw new Error('media_type must be image, video or audio');
-    if (typeof model !== 'string' || !model.startsWith('seedance-')) throw new Error('model must be a Seedance model');
+    if (model === 'minimax-h3') throw new Error('minimax-h3 uses /v1/videos/assets, not /v1/media');
+    if (model !== undefined && model !== '' && !supportsTemporaryMediaUpload(model)) {
+      throw new Error(`model does not support /v1/media temporary uploads: ${model}`);
+    }
     const filename = path.basename(filePath);
     let buffer;
     try {
@@ -146,7 +150,7 @@ export class WanApisClient {
     if (buffer.length > limit) throw new Error(`media file exceeds ${limit} bytes`);
     const mime = UPLOAD_MIME[path.extname(filename).toLowerCase()] || 'application/octet-stream';
     const form = new FormData();
-    form.append('model', model);
+    if (model !== undefined && model !== '') form.append('model', model);
     form.append('media_type', mediaType);
     form.append('file', new Blob([buffer], { type: mime }), filename);
     const ctrl = new AbortController();
@@ -162,11 +166,29 @@ export class WanApisClient {
       let json;
       try { json = JSON.parse(text); } catch { throw new Error(`non-JSON upload response (${res.status})`); }
       if (!res.ok) throw new Error(`${res.status}: ${json?.error?.message || json?.message || 'upload failed'}`);
-      if (typeof json?.url !== 'string' || !/^https?:\/\//i.test(json.url)) throw new Error('upload response has no public URL');
+      if (typeof json?.id !== 'string' || !json.id) throw new Error('upload response has no media id');
+      if (typeof json?.url !== 'string' || !/^https?:\/\//i.test(json.url)) throw new Error('upload response has no gateway URL');
+      const mediaUrl = new URL(json.url);
+      const gatewayHost = new URL(this.baseUrl).host;
+      if (mediaUrl.host !== gatewayHost || mediaUrl.pathname !== `/v1/media/${json.id}` || mediaUrl.search || mediaUrl.hash) {
+        throw new Error('upload response URL is not an owner-authenticated gateway media URL');
+      }
       return json;
     } finally {
       clearTimeout(timer);
     }
+  }
+
+  async getTemporaryMedia(mediaId) {
+    if (typeof mediaId !== 'string' || !/^media_[0-9a-f]{32}$/.test(mediaId)) throw new Error('media_id must match media_[0-9a-f]{32}');
+    return this.#request(`/v1/media/${encodeURIComponent(mediaId)}`);
+  }
+
+  async deleteTemporaryMedia(mediaId) {
+    if (typeof mediaId !== 'string' || !/^media_[0-9a-f]{32}$/.test(mediaId)) throw new Error('media_id must match media_[0-9a-f]{32}');
+    const json = await this.#request(`/v1/media/${encodeURIComponent(mediaId)}`, { method: 'DELETE' });
+    if (json?.id !== mediaId || json?.deleted !== true) throw new Error('temporary media delete response was not confirmed');
+    return json;
   }
 
   /**
@@ -230,7 +252,7 @@ export class WanApisClient {
  *
  *   data.result_url                     网关规范字段，指向自家媒体代理
  *   data.data.content.video_url         火山口径
- *   data.data.result.videos[].url[]     apimart 口径(url 本身是数组)
+ *   data.data.result.videos[].url[]     gateway-compatible result (url 本身是数组)
  *   data.data.result.images[].url[]     图片同上;Midjourney 一次 4 个 URL
  *   data.data.data.result.images[].url[] 异步图片保留完整上游 code/data 信封
  *

@@ -1,6 +1,12 @@
 # Changelog
 
-## Unreleased
+## 0.3.1 — 2026-12-24
+
+- Expand owner-authenticated temporary media upload (`POST /v1/media`) across all 16 supported video models (including `muse-video-2`, `seedance-2.6*`, `kling-v4*`, `happywan*`) and 6 async image models (`kling-image-v4`, `flux-3.1-image`, `minimax-h3-image*`, `mj-v9`, `seedream-5-5-beta`), while keeping `minimax-h3` on `/v1/videos/assets`.
+- Add `$0` readiness verification (`GET /v1/media/{id}`) and immediate gateway revocation (`DELETE /v1/media/{id}`) via `wanapis_upload_media` (`action: "verify" | "delete"`) and standalone `wanapis.mjs` (`verify-media` / `delete-media`), preserving the exact 12 MCP tools.
+- Auto-upload local image, video and audio reference files for `muse-video-2` and all supported temporary-media video/image models, sync `skills/wanapis-media.zip`, and document the 6-hour default TTL and upstream temporary retention boundary honestly.
+
+## 0.3.0 — 2026-12-23
 
 - Skill & MCP docs: add `seedance-2.6` (`720p`/`1080p`/`4k`, `4–30s`) and `seedance-2.6-flash` (`720p`/`1080p`, `4–30s`), plus REST notes for flat-rate `seedance-2.6-beta` and `seedance-2.6-flash-beta`. No client update is needed: 0.2.0 discovers, quotes and submits `seedance-2.6` and `seedance-2.6-flash` from the gateway catalog.
 - Skill model reference: add `gemini-nano-banana-3-ext` (flat-rate async image, 1K/2K/4K, reference-image editing; the gateway publishes its aspect field as `aspect_ratio`). No client update is needed.
@@ -25,7 +31,7 @@
 
 ## 0.1.3 — 2026-11-05
 
-- Seedance: accept the canonical `image_urls` / `image_with_roles` / `video_urls` / `audio_urls` media shape, including first/last frames, up to 9 images, 3 reference videos and 3 audio clips. Local files are uploaded to the gateway's temporary media relay and replaced with a signed public URL; H3 `asset_id`s are rejected.
+- Seedance: accept the canonical `image_urls` / `image_with_roles` / `video_urls` / `audio_urls` media shape, including first/last frames, up to 9 images, 3 reference videos and 3 audio clips. Local files are uploaded to the owner-authenticated temporary media gateway; H3 `asset_id`s are rejected.
 - H3: accept up to 9 images including explicit first/last frames, up to 3 reference videos and 3 reference audio clips. Local media is uploaded once to an opaque `asset_id`; URLs, data URIs and existing assets are passed through. The legacy single `image_url` remains supported.
 - Add `wanapis_upload_media`, `wanapis_regenerate_video` (2K source/content modes) and `wanapis_optimize_prompt` (standalone text task). `wanapis_check_task` accepts `kind: "prompt"` and reports billing status, reserved/charged/refunded CNY and prompt text.
 - H3 media estimates return a reservation upper bound: extra images after the first five and reference-video seconds at the protocol input bound, with duration/priority multipliers and IR; pending settlement is not displayed as a final charge.

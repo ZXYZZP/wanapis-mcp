@@ -144,7 +144,7 @@ test('server 能完成 initialize 并注册 12 个工具', async () => {
   const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
   const serverInfo = seen.get(1)?.result?.serverInfo;
   assert.equal(serverInfo?.name, 'wanapis-mcp');
-  assert.equal(serverInfo.version, '0.3.0');
+  assert.equal(serverInfo.version, '0.3.1');
   assert.equal(serverInfo.version, pkg.version);
   const tools = seen.get(2)?.result?.tools ?? [];
   assert.equal(tools.length, 12);

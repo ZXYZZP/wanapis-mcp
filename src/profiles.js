@@ -17,7 +17,7 @@ export function redactSecrets(text, secrets = []) {
     .replace(/((?:setup_token|x-wanapi-setup)["']?\s*[:=]\s*["']?)[^\s"',}]+/gi, '$1[REDACTED]');
 }
 
-// Reject the whole response on a reflection. Rewriting a signed URL or QR code
+// Reject the whole response on a reflection. Rewriting a hosted link or QR code
 // in place could silently change what the user pays for.
 export function assertPublic(value, secrets) {
   const json = JSON.stringify(value);
