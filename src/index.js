@@ -32,6 +32,7 @@ import { WanApisClient, extractMediaUrls, taskStatus } from './client.js';
 import {
   buildRegenerationBody,
   buildPromptOptimizationBody,
+  supportsTemporaryMediaUpload,
 } from './models.js';
 import { parseCatalog, listCatalogModels } from './catalog.js';
 import { buildCatalogBody, resolveMediaAdapter } from './media-contract.js';
@@ -77,22 +78,21 @@ async function resolveMediaList(values, mediaType, state) {
 }
 
 /**
- * Seedance upstreams only take public URLs. A local file is uploaded to the
- * gateway's temporary media relay once and replaced with its signed URL; the
- * MCP server never forwards a local path.
+ * Models backed by the temporary media gateway receive an owner-authenticated
+ * gateway URL. The MCP server never forwards a local path or an H3 asset ID.
  */
-async function resolveSeedanceMediaValue(value, mediaType, model) {
+async function resolveTemporaryMediaValue(value, mediaType, model) {
   if (typeof value !== 'string' || !value) throw new Error('media must be a non-empty string');
-  if (value.startsWith('asset_')) throw new Error('Seedance does not accept H3 asset IDs; use a URL or a local file');
+  if (value.startsWith('asset_')) throw new Error(`${model} does not accept H3 asset IDs; use a URL or a local file`);
   if (isRemoteMedia(value)) return value;
   return (await client.uploadTemporaryMedia(value, mediaType, model)).url;
 }
 
-async function resolveSeedanceMediaList(values, mediaType, model) {
+async function resolveTemporaryMediaList(values, mediaType, model) {
   if (values === undefined) return undefined;
   if (!Array.isArray(values)) throw new Error('media list must be an array');
   const out = [];
-  for (const value of values) out.push(await resolveSeedanceMediaValue(value, mediaType, model));
+  for (const value of values) out.push(await resolveTemporaryMediaValue(value, mediaType, model));
   return out;
 }
 
@@ -215,7 +215,7 @@ const TOOLS = [
         reference_images: {
           type: 'array',
           items: { type: 'string' },
-          description: 'Image URLs for image-to-image.',
+          description: 'Image URLs or local paths for image-to-image. Temporary-media image models upload local paths automatically.',
         },
       },
       additionalProperties: false,
@@ -244,11 +244,11 @@ const TOOLS = [
         return_last_frame: { type: 'boolean', description: 'Seedance: include the last frame URL in the result.' },
         seed: { type: 'integer', minimum: 0, description: 'Seedance: randomness seed.' },
         image_url: { type: 'string', description: 'Legacy single opening-frame/reference image URL. Use reference_images for multiple inputs.' },
-        reference_images: { type: 'array', items: { type: 'string' }, description: 'Muse: up to 9 image URLs, image data URIs or base64 images (11 MiB total, URLs must be publicly accessible). H3 and Seedance also accept local paths. H3 accepts asset_id.' },
+        reference_images: { type: 'array', items: { type: 'string' }, description: 'Reference images. Muse ext accepts up to 9 image data inputs, Muse Video 2 accepts up to 20 combined media items, and temporary-media models accept local paths.' },
         first_frame: { type: 'string', description: 'H3/Seedance explicit first-frame image (URL/data/local path).' },
         last_frame: { type: 'string', description: 'H3/Seedance explicit last-frame image (URL/data/local path).' },
-        reference_videos: { type: 'array', items: { type: 'string' }, description: 'H3/Seedance reference videos (URL/local path; H3 also accepts data/asset_id). Up to 3.' },
-        reference_audio: { type: 'array', items: { type: 'string' }, description: 'H3/Seedance reference audio (URL/local path; H3 also accepts data/asset_id). Up to 3.' },
+        reference_videos: { type: 'array', items: { type: 'string' }, description: 'Reference videos as URLs or local paths. H3 and modern temporary-media video models accept these.' },
+        reference_audio: { type: 'array', items: { type: 'string' }, description: 'Reference audio as URLs or local paths. The payload uses reference_audios for Muse Video 2 and modern temporary-media video models.' },
       },
       additionalProperties: false,
       required: ['prompt'],
@@ -257,19 +257,26 @@ const TOOLS = [
   {
     name: 'wanapis_upload_media',
     description:
-      'Upload one local image, video or audio file for H3 or Seedance. ' +
-      'H3 returns an opaque asset_id that can be reused; Seedance returns a temporary signed public URL (valid for a few hours). ' +
+      'Upload, verify, or delete owner-authenticated temporary media, or upload an H3 asset. ' +
+      'Temporary media uses a six-hour default TTL, costs $0 to verify with GET/HEAD, and can be revoked with DELETE. ' +
       'Uploading is free and does not create a generation task.',
     inputSchema: {
       type: 'object',
       properties: {
+        action: { type: 'string', enum: ['upload', 'verify', 'delete'], default: 'upload' },
         path: { type: 'string', description: 'Local file path.' },
         media_type: { type: 'string', enum: ['image', 'video', 'audio'] },
-        model: { type: 'string', description: 'Target model; default minimax-h3. Use a seedance-* model to get a temporary public URL instead of asset_id.' },
+        media_id: { type: 'string', pattern: '^media_[0-9a-f]{32}$', description: 'Temporary media handle for verify or delete.' },
+        model: { type: 'string', description: 'Target model; default minimax-h3. Supported video and image models use temporary gateway media.' },
         binding_asset_id: { type: 'string', description: 'H3 only: optional existing asset_id whose channel/credential this upload should reuse.' },
       },
       additionalProperties: false,
-      required: ['path', 'media_type'],
+      allOf: [
+        { if: { required: ['action'], properties: { action: { const: 'verify' } } }, then: { required: ['media_id'] } },
+        { if: { required: ['action'], properties: { action: { const: 'delete' } } }, then: { required: ['media_id'] } },
+        { if: { required: ['action'], properties: { action: { enum: ['upload'] } } }, then: { required: ['path', 'media_type'] } },
+        { if: { not: { required: ['action'] } }, then: { required: ['path', 'media_type'] } },
+      ],
     },
   },
   {
@@ -502,7 +509,14 @@ server.setRequestHandler(CallToolRequestSchema, async (req) => {
     if (name === 'wanapis_generate_image') {
       const model = a.model ?? 'gpt-image-2';
       const resolved = resolveMediaAdapter(await loadCatalog(), 'image', model);
-      const body = buildCatalogBody(resolved, model, mediaOptions(a));
+      let options = mediaOptions(a);
+      const temporaryModel = supportsTemporaryMediaUpload(model) ? model :
+        (supportsTemporaryMediaUpload(resolved.profile) ? resolved.profile : null);
+      if (temporaryModel) {
+        const referenceImages = await resolveTemporaryMediaList(a.reference_images, 'image', temporaryModel);
+        options = { ...options, ...(referenceImages !== undefined ? { referenceImages } : {}) };
+      }
+      const body = buildCatalogBody(resolved, model, options);
       const path = resolved.path;
       if (resolved.async) {
         const { taskId, raw } = await client.submit(path, body);
@@ -566,25 +580,29 @@ server.setRequestHandler(CallToolRequestSchema, async (req) => {
           ...(referenceVideos.length ? { referenceVideos } : {}),
           ...(referenceAudio.length ? { referenceAudio } : {}),
         };
-      } else if (resolved.profile?.startsWith('seedance-')) {
-        const referenceImages = await resolveSeedanceMediaList(a.reference_images, 'image', resolved.profile);
-        const referenceVideos = await resolveSeedanceMediaList(a.reference_videos, 'video', resolved.profile);
-        const referenceAudio = await resolveSeedanceMediaList(a.reference_audio, 'audio', resolved.profile);
-        const firstFrame = a.first_frame === undefined ? undefined : await resolveSeedanceMediaValue(a.first_frame, 'image', resolved.profile);
-        const lastFrame = a.last_frame === undefined ? undefined : await resolveSeedanceMediaValue(a.last_frame, 'image', resolved.profile);
-        const imageUrl = a.image_url === undefined ? undefined : await resolveSeedanceMediaValue(a.image_url, 'image', resolved.profile);
-        options = {
-          ...options,
-          imageUrl,
-          ...(referenceImages !== undefined ? { referenceImages } : {}),
-          ...(firstFrame !== undefined ? { firstFrame } : {}),
-          ...(lastFrame !== undefined ? { lastFrame } : {}),
-          ...(referenceVideos !== undefined ? { referenceVideos } : {}),
-          ...(referenceAudio !== undefined ? { referenceAudio } : {}),
-          ...(a.generate_audio !== undefined ? { generateAudio: a.generate_audio } : {}),
-          ...(a.return_last_frame !== undefined ? { returnLastFrame: a.return_last_frame } : {}),
-          ...(a.seed !== undefined ? { seed: a.seed } : {}),
-        };
+      } else {
+        const temporaryModel = supportsTemporaryMediaUpload(model) ? model :
+          (supportsTemporaryMediaUpload(resolved.profile) ? resolved.profile : null);
+        if (temporaryModel) {
+          const referenceImages = await resolveTemporaryMediaList(a.reference_images, 'image', temporaryModel);
+          const referenceVideos = await resolveTemporaryMediaList(a.reference_videos, 'video', temporaryModel);
+          const referenceAudio = await resolveTemporaryMediaList(a.reference_audio, 'audio', temporaryModel);
+          const firstFrame = a.first_frame === undefined ? undefined : await resolveTemporaryMediaValue(a.first_frame, 'image', temporaryModel);
+          const lastFrame = a.last_frame === undefined ? undefined : await resolveTemporaryMediaValue(a.last_frame, 'image', temporaryModel);
+          const imageUrl = a.image_url === undefined ? undefined : await resolveTemporaryMediaValue(a.image_url, 'image', temporaryModel);
+          options = {
+            ...options,
+            imageUrl,
+            ...(referenceImages !== undefined ? { referenceImages } : {}),
+            ...(firstFrame !== undefined ? { firstFrame } : {}),
+            ...(lastFrame !== undefined ? { lastFrame } : {}),
+            ...(referenceVideos !== undefined ? { referenceVideos } : {}),
+            ...(referenceAudio !== undefined ? { referenceAudio } : {}),
+            ...(a.generate_audio !== undefined ? { generateAudio: a.generate_audio } : {}),
+            ...(a.return_last_frame !== undefined ? { returnLastFrame: a.return_last_frame } : {}),
+            ...(a.seed !== undefined ? { seed: a.seed } : {}),
+          };
+        }
       }
       const body = buildCatalogBody(resolved, model, options);
       const { taskId, raw } = await client.submit(resolved.path, body);
@@ -600,8 +618,27 @@ server.setRequestHandler(CallToolRequestSchema, async (req) => {
     }
 
     if (name === 'wanapis_upload_media') {
+      const action = a.action ?? 'upload';
+      if (action === 'verify') {
+        const media = await client.getTemporaryMedia(a.media_id);
+        return ok({
+          id: media.id, url: media.url, media_type: media.media_type, mime_type: media.mime_type,
+          bytes: media.bytes, status: media.status, expires_at: media.expires_at,
+          note: 'GET/HEAD readiness verification costs $0 and requires the owner Bearer key.',
+        });
+      }
+      if (action === 'delete') {
+        const media = await client.deleteTemporaryMedia(a.media_id);
+        return ok({ id: media.id, deleted: true });
+      }
+      if (action !== 'upload') return fail('action must be upload, verify or delete');
       const targetModel = a.model ?? 'minimax-h3';
-      const resolved = resolveMediaAdapter(await loadCatalog(), 'video', targetModel);
+      const catalog = await loadCatalog();
+      let resolved;
+      for (const kind of ['video', 'image']) {
+        try { resolved = resolveMediaAdapter(catalog, kind, targetModel); break; } catch { /* try the other media kind */ }
+      }
+      if (!resolved) return fail(`model is not an upload-capable video or image model: ${targetModel}`);
       if (resolved.profile === 'minimax-h3') {
         const asset = await client.uploadAsset(a.path, a.media_type, a.binding_asset_id);
         return ok({
@@ -612,18 +649,23 @@ server.setRequestHandler(CallToolRequestSchema, async (req) => {
           note: 'Reuse this asset_id in reference_images/reference_videos/reference_audio. Uploading is free.',
         });
       }
-      if (resolved.profile?.startsWith('seedance-')) {
+      const temporaryModel = supportsTemporaryMediaUpload(targetModel) ? targetModel :
+        (supportsTemporaryMediaUpload(resolved.profile) ? resolved.profile : null);
+      if (temporaryModel) {
         if (a.binding_asset_id) return fail('binding_asset_id is H3-only');
-        const media = await client.uploadTemporaryMedia(a.path, a.media_type, resolved.profile);
+        const media = await client.uploadTemporaryMedia(a.path, a.media_type, temporaryModel);
         return ok({
+          id: media.id,
           url: media.url,
           media_type: media.media_type,
+          mime_type: media.mime_type,
           bytes: media.bytes,
+          status: media.status,
           expires_at: media.expires_at,
-          note: 'Pass this URL in reference_images/reference_videos/reference_audio. It expires automatically; upload again for a new generation after expiry.',
+          note: 'Pass this owner-authenticated gateway URL in reference_images/reference_videos/reference_audio. GET/HEAD readiness verification costs $0 and DELETE revokes it. The default TTL is six hours.',
         });
       }
-      return fail('model must be minimax-h3 or a seedance-* model');
+      return fail('model must be minimax-h3 or a supported temporary-media video/image model');
     }
 
     if (name === 'wanapis_regenerate_video') {

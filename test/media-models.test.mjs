@@ -3,9 +3,16 @@ import assert from 'node:assert/strict';
 import { buildImageBody, buildVideoBody, buildRegenerationBody, buildPromptOptimizationBody, normalizeImageOptions, normalizeVideoOptions, submitPath, modelCapabilities } from '../src/models.js';
 import { parseCatalog, listCatalogModels } from '../src/catalog.js';
 import { estimateCost } from '../src/pricing.js';
+import { WanApisClient } from '../src/client.js';
 import fixture from './helpers/catalog.cjs';
 
 const catalog = () => parseCatalog(structuredClone(fixture));
+
+test('temporary media model policy keeps H3 on the asset endpoint', async () => {
+  const client = new WanApisClient({ apiKey: 'unit-test-key', baseUrl: 'https://offline.example' });
+  await assert.rejects(() => client.uploadTemporaryMedia('/does/not/matter.png', 'image', 'minimax-h3'), /\/v1\/videos\/assets/);
+  await assert.rejects(() => client.uploadTemporaryMedia('/does/not/matter.png', 'image', 'unknown-model'), /does not support \/v1\/media/);
+});
 
 test('Muse defaults, pricing precision and reference image limits match the gateway', () => {
   const model = 'muse-video-ext';

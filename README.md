@@ -159,7 +159,7 @@ Model discovery and estimates work without a key.
 |---|---|
 | `wanapis_generate_image` | Async models return a `task_id`. Sync models return URLs or a local `job_id` if still running after 50 seconds. Midjourney returns 4 images per call. |
 | `wanapis_generate_video` | Start a video job. Returns `task_id` immediately. H3 and Seedance accept multiple images, frame roles, reference video/audio and local files. |
-| `wanapis_upload_media` | Upload one local image/video/audio file for H3 (opaque `asset_id`) or Seedance (temporary signed URL); free, no task created. |
+| `wanapis_upload_media` | Upload, verify, or delete temporary gateway media for supported video/image models, or upload an H3 `asset_id`; free, no task created. |
 | `wanapis_regenerate_video` | Create a 2K regeneration from one of your successful 768P H3 tasks (`source` or `content` mode). |
 | `wanapis_optimize_prompt` | Standalone H3 prompt optimization: a text task, billed separately. |
 | `wanapis_check_task` | Poll a job (`kind`: image, video or prompt). Returns status, progress, billing (`reserved`/`charged`/`refunded` CNY), media URLs or prompt text. Pass `save_dir` to download. |
@@ -238,6 +238,10 @@ Check `wanapis_list_models` for the Muse Video versions available on your gatewa
 This example uses `muse-video-ext` with `wanapis_estimate_cost` or `wanapis_generate_video`.
 It produces a 720p MP4 with sound. Set `seconds` to a whole number from 2 to 10. Omitting it selects 10 seconds.
 
+`muse-video-2` produces 720p video for 4–30 seconds. It accepts up to 20 images,
+5 videos and 5 audio clips, with at most 20 combined. Use `@Image1` and `@Audio1`
+in the prompt to refer to the uploaded inputs.
+
 ```json
 {"model":"muse-video-ext","prompt":"A red toy car rolls across a wooden table","seconds":2,"aspect":"16:9"}
 ```
@@ -294,10 +298,9 @@ Media inputs (all optional):
   `seedance-2.6-flash-beta` (fixed fee per video by resolution, 4–30s, audio always on)
   are callable directly through `POST /v1/video/generations`.
 
-Seedance 2.5 / 2.5-flash / 2.0 / 2.0-fast / 2.0-mini accept the same style of media inputs,
-but their upstreams only fetch public URLs. The server handles this for you: local
-files are uploaded to the gateway's temporary media relay and replaced with a
-signed URL before submission. (`seedance-2-5-flash` supports `480p`/`720p`, `4–30s`, and up to 10 images / 5 videos / 5 audio clips.)
+Seedance 2.5 / 2.5-flash / 2.0 / 2.0-fast / 2.0-mini accept the same style of media inputs.
+Local files are uploaded automatically to the owner-authenticated temporary media
+gateway before submission. (`seedance-2-5-flash` supports `480p`/`720p`, `4–30s`, and up to 10 images / 5 videos / 5 audio clips.)
 
 ```json
 {
@@ -319,9 +322,28 @@ signed URL before submission. (`seedance-2-5-flash` supports `480p`/`720p`, `4�
 - Up to 9 images including frames, 3 reference videos and 3 audio clips.
   For frame guidance, replace `reference_videos` and `reference_audio` with
   `first_frame` and/or `last_frame`. These modes cannot be combined.
-- Local files are uploaded once to a signed URL valid for about six hours. If a
-  task is submitted much later, upload again rather than reusing an expired URL.
+- Local files are uploaded once to an owner-authenticated gateway URL with a six-hour
+  default TTL. `GET` and `HEAD` verify readiness for `$0`, and `DELETE` revokes the
+  handle. Unauthenticated access returns `401`.
 - H3 `asset_id`s are not accepted by Seedance; use a URL or a local file.
+
+### Temporary media lifecycle
+
+`wanapis_upload_media` accepts `action: "upload"`, `"verify"`, or `"delete"`.
+For upload, supported `/v1/media` video models are `muse-video-2`,
+`seedance-2.6`, `seedance-2.6-flash`, `seedance-2.6-beta`,
+`seedance-2.6-flash-beta`, `seedance-2.5`, `seedance-2-5-flash`,
+`seedance-2.0`, `seedance-2.0-fast`, `seedance-2.0-mini`, `kling-v4`,
+`kling-v4-flash`, `kling-v4.5-preview`, `happywan`, `happywan-prime`, and
+`happywan-beta`. Supported image models are `kling-image-v4`, `flux-3.1-image`,
+`minimax-h3-image`, `minimax-h3-image-highspeed`, `mj-v9`, and
+`seedream-5-5-beta`. `minimax-h3` remains on `POST /v1/videos/assets` and returns
+an `asset_id`.
+
+The temporary gateway URL has a six-hour default TTL and is owner-authenticated.
+`GET` or `HEAD /v1/media/<media_id>` is a `$0` readiness check. `DELETE` revokes
+the handle immediately. Opening the URL without the owner's Bearer key returns
+`401`. Files are relayed to temporary upstream inference storage during processing.
 
 ### H3 regeneration and prompt optimization
 
@@ -386,11 +408,11 @@ task and the account usage logs for the amount actually billed.
   difference by downloading either kind to disk.
 - **Result URLs expire** once the upstream result does (roughly 24h). Download
   what you want to keep.
-- **Local media is uploaded, not forwarded as a path.** For H3 the server reads
-  the file and uses an opaque `asset_id` bound to the account and credential. For
-  Seedance it uses the gateway's temporary media relay, which returns a signed
-  public URL (about six hours) for the upstream to fetch. The local path never
-  reaches the gateway.
+- **Local media is uploaded, not forwarded as a path.** H3 uses an opaque `asset_id`
+  from `POST /v1/videos/assets`. Supported video and image models use `POST /v1/media`,
+  which returns an owner-authenticated URL with a six-hour default TTL. The URL needs
+  the owner Bearer key, and files are relayed to temporary upstream inference storage
+  during processing. The local path never reaches generation endpoints.
 - **Images come back as URLs, never base64.** Inline image data would blow out
   an agent's context window.
 - **The estimate is a budget, not a quote.** Upstreams don't always honour the
