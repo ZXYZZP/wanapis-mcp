@@ -1,8 +1,12 @@
 # @wanapis/mcp
 
-`@wanapis/mcp` is the official MCP server for [WanAPI](https://wanapi.ai) ([China Mainland](https://wanapis.com)), maintained by [Portvane Labs](https://portvane.ai). Generate images and videos with one API key across Seedance 2.6, Kling v4, MiniMax H3, Muse Video 2, Seedream 5.5, GPT Image 2.5/2.6 and Midjourney. Get live cost estimates before submitting and poll asynchronous tasks for results.
+**Zero-login Agent Onboarding + HTTP 402 Hosted Checkout + Multi-modal (Text/Image/Video) in one MCP**
 
-[Pricing](https://wanapi.ai/pricing) · [Service status](https://status.wanapi.ai) · [llms.txt](https://wanapi.ai/llms.txt) · [wanapi-quickstarts](https://github.com/ZXYZZP/wanapi-quickstarts)
+Start without a login or a preconfigured key. [WanAPI](https://wanapi.ai) gives you one prepaid balance across 170+ live text, image and video models. You confirm each top-up at a hosted checkout with Stripe (Global, USD) or Alipay ([China Mainland](https://wanapis.com)). The agent never tops up automatically.
+
+The official npm release `@wanapis/mcp@0.3.1`, maintained by [Portvane Labs](https://portvane.ai), includes **12 tools, 2 offline Resources, 2 offline Prompts** and the `wanapi-agent` CLI. Use MCP to optimize video prompts, generate images and animate stills. For general text generation, use WanAPI's OpenAI-compatible API.
+
+[Pricing](https://wanapi.ai/pricing) · [Multimodal API pricing](https://wanapi.ai/compare/multimodal-api-pricing) · [Agent onboarding](https://wanapi.ai/docs/agent-onboarding) · [HTTP 402 guide](https://wanapi.ai/guides/agent-http-402-payments) · [Service status](https://status.wanapi.ai) · [llms.txt](https://wanapi.ai/llms.txt) · [wanapi-quickstarts](https://github.com/ZXYZZP/wanapi-quickstarts)
 
 ## Why this exists
 
@@ -169,6 +173,38 @@ Model discovery and estimates work without a key.
 | `list_models` | List the profile's accessible models. Set `include_pricing: false` to skip the anonymous pricing request. |
 | `create_topup` | Create a hosted checkout for the selected profile, amount and currency. Returns a validated payment link and mainland QR codes where applicable. |
 | `check_payment_status` | Check one `order_id` once using the profile that created it. Returns `pending`, `paid`, `expired` or `failed`. |
+
+### End-to-end IDE workflow: estimate -> generate image -> animate video
+
+In Claude Code, Cursor, Codex or WorkBuddy, send these messages one at a time.
+Estimates work without a key. Before generating, configure [media credentials](#media-credentials)
+and create an `assets/` directory in your project.
+
+1. **Estimate.** “Call `wanapis_estimate_cost` twice. Price one 16:9
+   `gpt-image-2.5-flare` still at `low` quality and `1k` resolution, then a
+   4-second 16:9 `seedance-2.6-flash` clip at `720p`. Show both estimates and wait
+   for my approval before submitting anything.”
+2. **Generate the still.** “Use `wanapis_generate_image` with those settings
+   to show a red paper boat on a still pond at dawn. Poll the returned
+   `task_id` with `wanapis_check_task` and `kind: "image"`. Set `save_dir` to
+   the absolute path of `assets/` and show me the saved image for review.”
+3. **Upload the approved image.** “Pass the saved file's `path` to
+   `wanapis_upload_media` with `media_type: "image"` and `model: "seedance-2.6-flash"`.
+   Keep the owner-authenticated temporary gateway URL.” That uploads to the free
+   `POST /v1/media` endpoint (six-hour default TTL, with `$0` `verify` and `delete`
+   revocation).
+4. **Animate.** “Call `wanapis_generate_video` with `seedance-2.6-flash`,
+   `resolution: "720p"`, `seconds: 4` and `aspect: "16:9"`. Put that gateway URL
+   in `reference_images`. Let the boat rock gently as ripples spread, keeping
+   the camera still.”
+5. **Download and check billing.** “Poll the video `task_id` with
+   `wanapis_check_task` and `kind: "video"`. Use the same `save_dir` to download
+   the clip. Show me the saved path and compare `billing.reservedCny`,
+   `billing.chargedCny` and `billing.refundedCny` when available. Flag any
+   pending settlement.”
+
+`flux-3.1-image` is live for FLUX 3.1 still images. Animate approved stills on
+the same balance with Seedance 2.6, Kling v4, Muse Video 2, MAGI-2 or MiniMax H3.
 
 ### Account setup and hosted checkout
 
