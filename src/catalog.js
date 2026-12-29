@@ -1,4 +1,4 @@
-import { IMAGE_MODELS, VIDEO_MODELS, modelCapabilities } from './models.js';
+import { IMAGE_MODELS, VIDEO_MODELS, PUBLIC_HTTPS_MODELS, modelCapabilities, supportsTemporaryMediaUpload } from './models.js';
 import { resolveMediaAdapter } from './media-contract.js';
 
 /** The marker's *presence* is authoritative: malformed/new versions never fall back to local adapters. */
@@ -25,14 +25,24 @@ export function parseCatalog(payload) {
 }
 
 function catalogRow(id, kind, entry, resolved) {
-  const spec = resolved?.profile ? (kind === 'image' ? IMAGE_MODELS : VIDEO_MODELS)[resolved.profile] : null;
-  const capabilities = spec ? modelCapabilities(resolved.profile) : resolved ? {
+  const directOnly = id === 'kling-v4-long-image';
+  const spec = (kind === 'image' ? IMAGE_MODELS : VIDEO_MODELS)[resolved?.profile ?? id];
+  const capabilities = resolved?.profile ? modelCapabilities(resolved.profile) : resolved ? {
     parameters: resolved.parameters, billing: resolved.billing,
+    ...(supportsTemporaryMediaUpload(id) ? { upload: true } : {}),
+    ...(PUBLIC_HTTPS_MODELS.has(id) ? { upload: false } : {}),
+    ...(spec?.autoRequiresImage ? { auto_requires_image: true } : {}),
+    ...(spec?.videoRequiresImage ? { reference_videos_require_images: true } : {}),
     defaults: Object.fromEntries(Object.entries(resolved.parameters).filter(([, p]) => Object.hasOwn(p, 'default')).map(([k, p]) => [k, p.default])),
   } : null;
+  let note = 'Uses the gateway media descriptor.';
+  if (directOnly) note = 'Direct API only. Supply skill and omit size and aspect_ratio.';
+  else if (!resolved) note = 'Upgrade required: unsupported or invalid media descriptor.';
+  else if (PUBLIC_HTTPS_MODELS.has(id)) note = 'Reference media must use public HTTPS URLs.';
+  else if (resolved.profile || spec?.autoRequiresImage || spec?.videoRequiresImage) note = spec.note;
   return {
-    model: id, kind, generatable: Boolean(resolved), status: resolved ? 'supported' : 'upgrade-required',
-    adapter: resolved?.adapter ?? null, note: spec?.note ?? (resolved ? 'Uses the gateway media descriptor.' : 'Upgrade required: unsupported or invalid media descriptor.'),
+    model: id, kind, generatable: Boolean(resolved), status: resolved ? 'supported' : directOnly ? 'direct-api-only' : 'upgrade-required',
+    adapter: resolved?.adapter ?? null, note,
     price: entry.model_price ?? null, tiers: entry.video_pricing ?? entry.image_pricing ?? null,
     image_tier_ratios: entry.image_tier_ratios ?? null, video_pricing_meta: entry.video_pricing_meta ?? null,
     video_input_meta: entry.video_input_meta ?? null, enable_groups: entry.enable_groups ?? [], capabilities,

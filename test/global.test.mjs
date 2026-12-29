@@ -64,9 +64,8 @@ test('README documents both gateways, current payments and developer resources w
   assert.doesNotMatch(readme, /coinbase|usdc|500\s*\+|gpt-5\.5|claude-(?:sonnet-)?4\.7|gemini-2\.5-pro/i);
 });
 
-test('README and Glama describe FLUX 3.1 as an image model only', () => {
+test('README documents both FLUX 3.1 image and video models', () => {
   const readme = read('README.md');
   assert.ok(readme.includes('flux-3.1-image'));
-  assert.doesNotMatch(readme, /flux-3\.1-video/i);
-  assert.doesNotMatch(read('glama.json'), /flux-3\.1-video/i);
+  assert.ok(readme.includes('flux-3.1-video'));
 });

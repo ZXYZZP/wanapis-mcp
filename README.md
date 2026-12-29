@@ -4,7 +4,7 @@
 
 Start without a login or a preconfigured key. [WanAPI](https://wanapi.ai) gives you one prepaid balance across 170+ live text, image and video models. You confirm each top-up at a hosted checkout with Stripe (Global, USD) or Alipay ([China Mainland](https://wanapis.com)). The agent never tops up automatically.
 
-The official npm release `@wanapis/mcp@0.3.1`, maintained by [Portvane Labs](https://portvane.ai), includes **12 tools, 2 offline Resources, 2 offline Prompts** and the `wanapi-agent` CLI. Use MCP to optimize video prompts, generate images and animate stills. For general text generation, use WanAPI's OpenAI-compatible API.
+The official npm release `@wanapis/mcp@0.3.2`, maintained by [Portvane Labs](https://portvane.ai), includes **12 tools, 2 offline Resources, 2 offline Prompts** and the `wanapi-agent` CLI. Use MCP to optimize video prompts, generate images and animate stills. For general text generation, use WanAPI's OpenAI-compatible API.
 
 [Pricing](https://wanapi.ai/pricing) · [Multimodal API pricing](https://wanapi.ai/compare/multimodal-api-pricing) · [Agent onboarding](https://wanapi.ai/docs/agent-onboarding) · [HTTP 402 guide](https://wanapi.ai/guides/agent-http-402-payments) · [Service status](https://status.wanapi.ai) · [llms.txt](https://wanapi.ai/llms.txt) · [wanapi-quickstarts](https://github.com/ZXYZZP/wanapi-quickstarts)
 
@@ -203,8 +203,9 @@ and create an `assets/` directory in your project.
    `billing.chargedCny` and `billing.refundedCny` when available. Flag any
    pending settlement.”
 
-`flux-3.1-image` is live for FLUX 3.1 still images. Animate approved stills on
-the same balance with Seedance 2.6, Kling v4, Muse Video 2, MAGI-2 or MiniMax H3.
+`flux-3.1-image` and `flux-3.1-video` are live for FLUX 3.1 still images and
+video. You can also animate approved stills on the same balance with Seedance 2.6,
+Kling v4, Muse Video 2, PixVerse V7, Bach 1.0 Pro or MiniMax H3.
 
 ### Account setup and hosted checkout
 
@@ -252,6 +253,34 @@ the complete file with AES-256-GCM and replaces it atomically (directory
 `0700`, file `0600`). A path without a valid key fails before onboarding.
 After a lost response, retry with the same profile and arguments to reuse
 the original operation's idempotency key.
+
+### Models added on 2026-12-29
+
+Eleven of the twelve additions work with the existing generation tools. Check
+`wanapis_list_models` for published options and copy model IDs exactly, including
+the capital letters in both Bach IDs.
+
+| Model | Reference inputs | Generation options |
+|---|---|---|
+| `gemini-omni-1.2-flash` | Local files via `/v1/media` or URLs | 3–15 seconds, `720p` / `1080p` / `4k`, `16:9` / `9:16`. Up to 10 images / 3 videos; include `reference_images` whenever you use `reference_videos`. |
+| `minimax-h3-normal` | Local files via `/v1/media` or URLs | 5–15 seconds, `480p` / `768p` / `1080p`, `16:9` / `9:16` / `1:1` / `4:3` / `3:4` / `21:9`. Up to 4 images / 1 video; optional `seed` (`0`–`4294967295`). |
+| `muse-image-2` | Up to 10 local images via `/v1/media` or URLs | `aspect` accepts `auto`, `1:1`, `16:9`, `9:16`, `4:3`, `3:4`. |
+| `grok-imagine-image-2.0` | Up to 5 local images via `/v1/media` or URLs | `aspect` accepts `1:1`, `2:3`, `3:2`, `16:9`, `9:16`. Use `auto` only with reference images. |
+| `pixverse-v7` | Public HTTPS URLs only | Use lowercase `2k`. The MCP option `generate_audio` maps to `audio` and defaults to `false`. |
+| `flux-3.1-video`, `Bach-1.0-Pro-Film`, `Bach-1.0-Pro-Ads` | Public HTTPS URLs only | Use `wanapis_generate_video` with the published settings. |
+| `hy-image-v3.5-preview`, `mai-image-2.7`, `mai-image-2.7-flash` | Public HTTPS URLs only | Use `wanapis_generate_image` with the published settings. |
+| `kling-v4-long-image` | Public HTTPS URLs only | **Direct API only.** Supply `skill` and omit both `size` and `aspect_ratio`. |
+
+For the first two videos, omit `generate_audio` and `reference_audio`. For the two
+images with local uploads, use `aspect` and omit `resolution`, `size` and `count`
+(`n` in the API). For example, call `wanapis_generate_image` with
+
+```json
+{"model":"grok-imagine-image-2.0","prompt":"Turn the sketch into a watercolor","reference_images":["./sketch.png"],"aspect":"auto"}
+```
+
+An owner-authenticated `/v1/media` URL cannot serve as a public reference.
+The separate `minimax-h3` model uses `POST /v1/videos/assets` for local files.
 
 ### GPT Image 2.5 / 2.6
 
@@ -366,12 +395,14 @@ gateway before submission. (`seedance-2-5-flash` supports `480p`/`720p`, `4–30
 ### Temporary media lifecycle
 
 `wanapis_upload_media` accepts `action: "upload"`, `"verify"`, or `"delete"`.
-For upload, supported `/v1/media` video models are `muse-video-2`,
+For upload, supported `/v1/media` video models are `gemini-omni-1.2-flash`,
+`minimax-h3-normal`, `muse-video-2`,
 `seedance-2.6`, `seedance-2.6-flash`, `seedance-2.6-beta`,
 `seedance-2.6-flash-beta`, `seedance-2.5`, `seedance-2-5-flash`,
 `seedance-2.0`, `seedance-2.0-fast`, `seedance-2.0-mini`, `kling-v4`,
 `kling-v4-flash`, `kling-v4.5-preview`, `happywan`, `happywan-prime`, and
-`happywan-beta`. Supported image models are `kling-image-v4`, `flux-3.1-image`,
+`happywan-beta`. Supported image models are `muse-image-2`,
+`grok-imagine-image-2.0`, `kling-image-v4`, `flux-3.1-image`,
 `minimax-h3-image`, `minimax-h3-image-highspeed`, `mj-v9`, and
 `seedream-5-5-beta`. `minimax-h3` remains on `POST /v1/videos/assets` and returns
 an `asset_id`.

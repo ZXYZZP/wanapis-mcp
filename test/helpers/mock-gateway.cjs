@@ -105,6 +105,7 @@ global.fetch = async (input, options = {}) => {
   if (url.origin === 'https://offline.example' && url.pathname === '/api/pricing') {
     if (new Headers(options.headers).has('authorization')) throw new Error('Catalog GET included credentials');
     if (process.env.CATALOG_SCENARIO === 'contract') return new Response(JSON.stringify(require('./contract-catalog.cjs')(catalogRevision)));
+    if (process.env.CATALOG_SCENARIO === 'expanded') return Response.json(require('./expanded-catalog.cjs')());
     if (process.env.CATALOG_SCENARIO === 'http-error') return new Response('{"message":"offline pricing unavailable"}', { status: 503 });
     if (process.env.CATALOG_SCENARIO === 'malformed') return new Response('{"success":true,"data":{}}');
     if (process.env.CATALOG_SCENARIO === 'empty') return new Response('{"success":true,"data":[]}');

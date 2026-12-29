@@ -33,6 +33,7 @@ import {
   buildRegenerationBody,
   buildPromptOptimizationBody,
   supportsTemporaryMediaUpload,
+  validateTemporaryMediaOptions,
 } from './models.js';
 import { parseCatalog, listCatalogModels } from './catalog.js';
 import { buildCatalogBody, resolveMediaAdapter } from './media-contract.js';
@@ -240,15 +241,15 @@ const TOOLS = [
         resolution: { type: 'string', description: 'Resolution from the model capabilities.' },
         fast_mode: { type: 'boolean', description: 'H3 priority mode, default false; doubles the video fee.' },
         context_ir_enabled: { type: 'boolean', description: 'H3 IR, default true; adds a per-request fee.' },
-        generate_audio: { type: 'boolean', description: 'Seedance audio toggle. Muse always includes sound, so omit or pass true.' },
+        generate_audio: { type: 'boolean', description: 'Audio toggle where supported. pixverse-v7 defaults to false. Omit for gemini-omni-1.2-flash and minimax-h3-normal.' },
         return_last_frame: { type: 'boolean', description: 'Seedance: include the last frame URL in the result.' },
-        seed: { type: 'integer', minimum: 0, description: 'Seedance: randomness seed.' },
+        seed: { type: 'integer', minimum: 0, description: 'Optional random seed for minimax-h3-normal and supported Seedance models.' },
         image_url: { type: 'string', description: 'Legacy single opening-frame/reference image URL. Use reference_images for multiple inputs.' },
         reference_images: { type: 'array', items: { type: 'string' }, description: 'Reference images. Muse ext accepts up to 9 image data inputs, Muse Video 2 accepts up to 20 combined media items, and temporary-media models accept local paths.' },
         first_frame: { type: 'string', description: 'H3/Seedance explicit first-frame image (URL/data/local path).' },
         last_frame: { type: 'string', description: 'H3/Seedance explicit last-frame image (URL/data/local path).' },
-        reference_videos: { type: 'array', items: { type: 'string' }, description: 'Reference videos as URLs or local paths. H3 and modern temporary-media video models accept these.' },
-        reference_audio: { type: 'array', items: { type: 'string' }, description: 'Reference audio as URLs or local paths. The payload uses reference_audios for Muse Video 2 and modern temporary-media video models.' },
+        reference_videos: { type: 'array', items: { type: 'string' }, description: 'Reference videos where supported. gemini-omni-1.2-flash also requires reference_images.' },
+        reference_audio: { type: 'array', items: { type: 'string' }, description: 'Reference audio where supported. Omit for gemini-omni-1.2-flash and minimax-h3-normal.' },
       },
       additionalProperties: false,
       required: ['prompt'],
@@ -356,6 +357,7 @@ const TOOLS = [
         seconds: { type: 'number', description: 'Requested video duration in seconds.' },
         count: { type: 'integer', minimum: 1, description: 'Number of images where supported.' },
         generate_audio: { type: 'boolean', description: 'Generate audio where supported.' },
+        seed: { type: 'integer', minimum: 0, description: 'Optional random seed where supported.' },
         aspect: { type: 'string' }, size: { type: 'string' }, ratio: { type: 'string' },
         reference_images: { type: 'array', items: { type: 'string' }, description: 'Muse reference images, up to 9. H3 images/frames for the reservation estimate. Image 2.5 references can increase actual usage.' },
         first_frame: { type: 'string' }, last_frame: { type: 'string' },
@@ -513,6 +515,7 @@ server.setRequestHandler(CallToolRequestSchema, async (req) => {
       const temporaryModel = supportsTemporaryMediaUpload(model) ? model :
         (supportsTemporaryMediaUpload(resolved.profile) ? resolved.profile : null);
       if (temporaryModel) {
+        validateTemporaryMediaOptions(temporaryModel, options);
         const referenceImages = await resolveTemporaryMediaList(a.reference_images, 'image', temporaryModel);
         options = { ...options, ...(referenceImages !== undefined ? { referenceImages } : {}) };
       }
@@ -584,6 +587,7 @@ server.setRequestHandler(CallToolRequestSchema, async (req) => {
         const temporaryModel = supportsTemporaryMediaUpload(model) ? model :
           (supportsTemporaryMediaUpload(resolved.profile) ? resolved.profile : null);
         if (temporaryModel) {
+          validateTemporaryMediaOptions(temporaryModel, options);
           const referenceImages = await resolveTemporaryMediaList(a.reference_images, 'image', temporaryModel);
           const referenceVideos = await resolveTemporaryMediaList(a.reference_videos, 'video', temporaryModel);
           const referenceAudio = await resolveTemporaryMediaList(a.reference_audio, 'audio', temporaryModel);

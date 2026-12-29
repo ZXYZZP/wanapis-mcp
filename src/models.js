@@ -12,6 +12,16 @@ export const QUALITY = {
 };
 
 export const VIDEO_MODELS = {
+  'gemini-omni-1.2-flash': {
+    family: 'native-video', billing: 'per-second', note: '3–15 秒；视频参考须搭配参考图',
+    resolution: ['720p', '1080p', '4k'], aspect: ['16:9', '9:16'], minSeconds: 3,
+    defaults: { seconds: 5, resolution: '720p' }, maxImages: 10, maxVideos: 3, videoRequiresImage: true,
+  },
+  'minimax-h3-normal': {
+    family: 'native-video', billing: 'per-second', note: '5–15 秒；支持临时媒体上传和可选 seed',
+    resolution: ['480p', '768p', '1080p'], aspect: ['16:9', '9:16', '1:1', '4:3', '3:4', '21:9'], minSeconds: 5,
+    defaults: { seconds: 5, resolution: '768p' }, maxImages: 4, maxVideos: 1, seed: true, maxSeed: 4294967295,
+  },
   'muse-video-2': { family: 'muse_v2', billing: 'per-second', note: '720p 视频；4–30 秒；最多 20 张图、5 个视频、5 段音频，媒体总数最多 20' },
   'muse-video-ext': { family: 'muse', billing: 'per-second', note: '720p 有声视频；2–10 秒，默认 10 秒；支持最多 9 张参考图' },
   'seedance-2.6': { family: 'seedance26', billing: 'per-second', note: 'Seedance 2.6，720p/1080p/4k，4–30 秒；支持本地临时媒体' },
@@ -41,6 +51,14 @@ export const VIDEO_MODELS = {
 };
 
 export const IMAGE_MODELS = {
+  'muse-image-2': {
+    family: 'aspect-image', async: true, note: '支持临时媒体上传，最多 10 张参考图',
+    aspect: ['auto', '1:1', '16:9', '9:16', '4:3', '3:4'], maxImages: 10,
+  },
+  'grok-imagine-image-2.0': {
+    family: 'aspect-image', async: true, note: '最多 5 张参考图；auto 仅适用于有参考图的请求',
+    aspect: ['auto', '1:1', '2:3', '3:2', '16:9', '9:16'], maxImages: 5, autoRequiresImage: true,
+  },
   'kling-image-v4': { family: 'temporary-image', async: true, note: '可灵图像 v4，支持临时媒体上传' },
   'flux-3.1-image': { family: 'temporary-image', async: true, note: 'Flux 3.1 Image，支持临时媒体上传' },
   'minimax-h3-image': { family: 'temporary-image', async: true, note: 'MiniMax H3 Image，支持临时媒体上传' },
@@ -70,12 +88,14 @@ export const H3_MAX_IMAGES = 9;
 export const H3_MAX_REFERENCE_VIDEOS = 3;
 export const H3_MAX_REFERENCE_AUDIO = 3;
 export const TEMPORARY_MEDIA_VIDEO_MODELS = [
+  'gemini-omni-1.2-flash', 'minimax-h3-normal',
   'muse-video-2', 'seedance-2.6', 'seedance-2.6-flash', 'seedance-2.6-beta',
   'seedance-2.6-flash-beta', 'seedance-2.5', 'seedance-2-5-flash', 'seedance-2.0',
   'seedance-2.0-fast', 'seedance-2.0-mini', 'kling-v4', 'kling-v4-flash',
   'kling-v4.5-preview', 'happywan', 'happywan-prime', 'happywan-beta',
 ];
 export const TEMPORARY_MEDIA_IMAGE_MODELS = [
+  'muse-image-2', 'grok-imagine-image-2.0',
   'kling-image-v4', 'flux-3.1-image', 'minimax-h3-image',
   'minimax-h3-image-highspeed', 'mj-v9', 'seedream-5-5-beta',
 ];
@@ -83,6 +103,12 @@ const TEMPORARY_MEDIA_MODELS = new Set([...TEMPORARY_MEDIA_VIDEO_MODELS, ...TEMP
 export function supportsTemporaryMediaUpload(model) {
   return typeof model === 'string' && TEMPORARY_MEDIA_MODELS.has(model);
 }
+
+// An owner-authenticated gateway URL cannot serve as a public reference.
+export const PUBLIC_HTTPS_MODELS = new Set([
+  'pixverse-v7', 'flux-3.1-video', 'Bach-1.0-Pro-Film', 'Bach-1.0-Pro-Ads',
+  'kling-v4-long-image', 'hy-image-v3.5-preview', 'mai-image-2.7', 'mai-image-2.7-flash',
+]);
 const LEGACY_QUALITIES = ['low', 'medium', 'high'];
 
 function choice(value, allowed, field) {
@@ -178,10 +204,56 @@ function seedanceBoolean(value, field) {
   return value;
 }
 
-function seedanceSeed(value) {
+function videoSeed(value) {
   if (value === undefined) return undefined;
   if (!Number.isSafeInteger(value) || value < 0) throw new Error('seed must be a non-negative integer');
   return value;
+}
+
+// Shared by the fallback adapters, v1 descriptors and preflight checks before file uploads.
+export function validateTemporaryMediaOptions(model, options) {
+  const image = IMAGE_MODELS[model];
+  if (image?.family === 'aspect-image') {
+    unsupported(options, ['quality', 'resolution', 'size', 'count', 'ratio'], model);
+    if (options.aspect !== undefined) choice(options.aspect, image.aspect, 'aspect');
+    const count = options.referenceImages?.length ?? 0;
+    if (count > image.maxImages) throw new Error(`${model} accepts at most ${image.maxImages} reference images`);
+    if (image.autoRequiresImage && options.aspect === 'auto' && !count) {
+      throw new Error('aspect auto requires reference_images');
+    }
+  }
+  const video = VIDEO_MODELS[model];
+  if (video?.family === 'native-video') {
+    unsupported(options, ['quality', 'size', 'count', 'fast_mode', 'context_ir_enabled', 'firstFrame', 'lastFrame',
+      'generateAudio', 'referenceAudio', 'returnLastFrame'], model);
+    if (!video.seed) unsupported(options, ['seed'], model);
+    if (options.seed !== undefined) {
+      const seed = videoSeed(options.seed);
+      if (video.maxSeed !== undefined && seed > video.maxSeed) {
+        throw new Error(`seed must be an integer from 0 to ${video.maxSeed}`);
+      }
+    }
+    if (options.seconds !== undefined) {
+      const seconds = positiveInteger(options.seconds, 'seconds');
+      if (seconds < video.minSeconds || seconds > 15) throw new Error(`${model} seconds must be ${video.minSeconds}–15`);
+    }
+    if (options.resolution !== undefined) choice(options.resolution, video.resolution, 'resolution');
+    if (options.ratio !== undefined && options.aspect !== undefined && options.ratio !== options.aspect) throw new Error('ratio and aspect conflict');
+    const aspect = options.aspect ?? options.ratio;
+    if (aspect !== undefined) choice(aspect, video.aspect, 'aspect');
+    if (options.imageUrl !== undefined && options.referenceImages?.length) throw new Error('image_url cannot be combined with reference_images');
+    const imageCount = (options.referenceImages?.length ?? 0) + (options.imageUrl !== undefined ? 1 : 0);
+    if (video.maxImages !== undefined && imageCount > video.maxImages) {
+      throw new Error(`${model} accepts at most ${video.maxImages} reference images`);
+    }
+    const videoCount = options.referenceVideos?.length ?? 0;
+    if (video.maxVideos !== undefined && videoCount > video.maxVideos) {
+      throw new Error(`${model} accepts at most ${video.maxVideos} reference videos`);
+    }
+    if (video.videoRequiresImage && videoCount > 0 && !imageCount) {
+      throw new Error('reference_videos requires reference_images');
+    }
+  }
 }
 
 function h3MediaContent(options = {}) {
@@ -211,6 +283,13 @@ export function normalizeImageOptions(model, options = {}) {
   if (!spec) throw new Error(`unknown image model: ${model}`);
   unsupported(options, ['seconds', 'ratio', 'fast_mode', 'context_ir_enabled', 'imageUrl'], model);
   const refs = imageReferences(options.referenceImages);
+  if (spec.family === 'aspect-image') {
+    validateTemporaryMediaOptions(model, options);
+    return {
+      ...(options.aspect !== undefined ? { aspect: options.aspect } : {}),
+      ...(refs?.length ? { referenceImages: refs } : {}),
+    };
+  }
   if (spec.family === 'temporary-image') {
     unsupported(options, ['seconds', 'ratio', 'fast_mode', 'context_ir_enabled', 'imageUrl'], model);
     if (options.count !== undefined && options.count !== 1) throw new Error(`count is not supported for ${model}; use 1`);
@@ -274,6 +353,18 @@ function museReferences(options) {
 export function normalizeVideoOptions(model, options = {}) {
   const spec = VIDEO_MODELS[model];
   if (!spec) throw new Error(`unknown video model: ${model}`);
+  if (spec.family === 'native-video') {
+    validateTemporaryMediaOptions(model, options);
+    const seconds = options.seconds ?? spec.defaults.seconds;
+    const resolution = options.resolution ?? spec.defaults.resolution;
+    const aspect = options.aspect ?? options.ratio;
+    const referenceImages = mediaList(options.referenceImages, 'reference_images');
+    if (options.imageUrl !== undefined) referenceImages.push(text(options.imageUrl, 'image_url'));
+    const referenceVideos = mediaList(options.referenceVideos, 'reference_videos');
+    return { seconds, resolution, referenceImages, referenceVideos,
+      ...(aspect !== undefined ? { aspect } : {}),
+      ...(options.seed !== undefined ? { seed: options.seed } : {}) };
+  }
   if (spec.family === 'muse') {
     unsupported(options, ['quality', 'size', 'count', 'fast_mode', 'context_ir_enabled', 'firstFrame', 'lastFrame', 'referenceVideos', 'referenceAudio', 'returnLastFrame', 'seed'], model);
     const seconds = positiveInteger(options.seconds ?? 10, 'seconds');
@@ -339,7 +430,7 @@ export function normalizeVideoOptions(model, options = {}) {
     return { resolution, seconds, ...(aspect !== undefined ? { aspect } : {}), ...media,
       ...(options.generateAudio !== undefined ? { generateAudio: seedanceBoolean(options.generateAudio, 'generate_audio') } : {}),
       ...(options.returnLastFrame !== undefined ? { returnLastFrame: seedanceBoolean(options.returnLastFrame, 'return_last_frame') } : {}),
-      ...(options.seed !== undefined ? { seed: seedanceSeed(options.seed) } : {}) };
+      ...(options.seed !== undefined ? { seed: videoSeed(options.seed) } : {}) };
   }
   if (isSeedanceModel(model) && spec.family !== 'seedance26' && spec.family !== 'seedance26_flash') {
     unsupported(options, ['resolution', 'ratio', 'fast_mode', 'context_ir_enabled'], model);
@@ -365,7 +456,7 @@ export function normalizeVideoOptions(model, options = {}) {
       ...(options.imageUrl !== undefined ? { imageUrl: options.imageUrl } : {}),
       ...(options.generateAudio !== undefined ? { generateAudio: seedanceBoolean(options.generateAudio, 'generate_audio') } : {}),
       ...(options.returnLastFrame !== undefined ? { returnLastFrame: seedanceBoolean(options.returnLastFrame, 'return_last_frame') } : {}),
-      ...(options.seed !== undefined ? { seed: seedanceSeed(options.seed) } : {}),
+      ...(options.seed !== undefined ? { seed: videoSeed(options.seed) } : {}),
     };
   }
   if (spec.family === 'reference-video') {
@@ -401,13 +492,14 @@ export function buildVideoBody(model, options = {}) {
       ...(settings.aspect ? { aspect_ratio: settings.aspect } : {}),
       ...(settings.referenceImages ? { image_urls: settings.referenceImages } : {}) };
   }
-  if (spec.family === 'muse_v2') {
+  if (spec.family === 'muse_v2' || spec.family === 'native-video') {
     return { model, prompt: text(options.prompt, 'prompt'), duration: settings.seconds, resolution: settings.resolution,
       ...(settings.aspect ? { aspect_ratio: settings.aspect } : {}),
+      ...(settings.seed !== undefined ? { seed: settings.seed } : {}),
       ...(settings.generateAudio !== undefined ? { generate_audio: settings.generateAudio } : {}),
       ...(settings.referenceImages.length ? { reference_images: settings.referenceImages } : {}),
       ...(settings.referenceVideos.length ? { reference_videos: settings.referenceVideos } : {}),
-      ...(settings.referenceAudio.length ? { reference_audios: settings.referenceAudio } : {}) };
+      ...(settings.referenceAudio?.length ? { reference_audios: settings.referenceAudio } : {}) };
   }
   if (spec.family === 'h3') {
     text(options.prompt, 'prompt');
@@ -517,6 +609,9 @@ export function buildImageBody(model, options = {}) {
     if (settings.aspect) flags.push(`--ar ${settings.aspect}`);
     if (settings.quality === 'low') flags.push('--q .25');
     if (flags.length) body.prompt = `${options.prompt} ${flags.join(' ')}`;
+  } else if (spec.family === 'aspect-image') {
+    text(options.prompt, 'prompt');
+    if (settings.aspect !== undefined) body.aspect_ratio = settings.aspect;
   } else if (spec.family === 'temporary-image') {
     if (settings.quality !== undefined) body.quality = settings.quality;
     if (settings.resolution !== undefined) body.resolution = settings.resolution;
@@ -538,6 +633,17 @@ export function submitPath(kind, model) {
 export function modelCapabilities(model) {
   const image = IMAGE_MODELS[model];
   const video = VIDEO_MODELS[model];
+  if (image?.family === 'aspect-image') return {
+    aspect: image.aspect, max_reference_images: image.maxImages, references: true, reference_fields: ['reference_images'],
+    ...(image.autoRequiresImage ? { auto_requires_image: true } : {}),
+    upload: true, async: true, billing: 'per_image', defaults: {},
+  };
+  if (video?.family === 'native-video') return {
+    resolution: video.resolution, aspect: video.aspect, seconds: { minimum: video.minSeconds, maximum: 15 },
+    reference_fields: ['reference_images', 'reference_videos'], upload: true, billing: 'per_second', defaults: video.defaults,
+    ...(video.videoRequiresImage ? { reference_videos_require_images: true } : {}),
+    ...(video.seed ? { seed: true } : {}),
+  };
   if (image?.family === 'gptimage25') return {
     quality: IMAGE25_QUALITIES, resolution: IMAGE25_RESOLUTIONS, count: { minimum: 1 },
     references: true, defaults: { quality: 'low', resolution: '1k', count: 1 },
