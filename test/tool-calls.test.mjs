@@ -85,6 +85,7 @@ async function startServer(t, extraEnv = {}) {
 
   return {
     requests,
+    async tools() { return (await rpc('tools/list', {})).result.tools; },
     get operations() { return requests.filter((request) => request.path !== '/api/pricing'); },
     async call(name, args) {
       const message = await rpc('tools/call', { name, arguments: args });
@@ -310,6 +311,60 @@ test('flux-3.1-image uploads a local reference for upload_media and image genera
   assert.equal(server.operations.filter((r) => r.path === '/v1/media').length, 2);
   const body = JSON.parse(server.operations.at(-1).body);
   assert.equal(body.image_urls[0], 'https://offline.example/v1/media/media_00000000000000000000000000000002');
+});
+
+test('expanded catalog keeps 12 tools and routes local references only for the four supported models', async (t) => {
+  const server = await startServer(t, { CATALOG_SCENARIO: 'expanded' });
+  const tools = await server.tools();
+  assert.equal(tools.length, 12);
+  assert.equal(new Set(tools.map(tool => tool.name)).size, 12);
+  const { models } = (await server.call('wanapis_list_models', {})).data;
+  assert.equal(models.filter(row => row.generatable).length, 11);
+  const dir = await mkdtemp(path.join(tmpdir(), 'wanapis-catalog-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const file = path.join(dir, 'reference.png');
+  await writeFile(file, 'png fixture');
+  for (const row of models.filter(r => r.generatable)) {
+    const { model, kind } = row;
+    const name = `wanapis_generate_${kind}`;
+    const args = { model, prompt: 'example', reference_images: [file] };
+    const before = server.operations.length;
+    if (!row.capabilities.upload) {
+      assert.equal((await server.call(name, args)).isError, true);
+      assert.equal((await server.call('wanapis_upload_media', { model, media_type: 'image', path: file })).isError, true);
+      assert.equal(server.operations.length, before);
+      args.reference_images = ['https://cdn.example/ref.png'];
+    }
+    if (model === 'minimax-h3-normal') args.seed = 0;
+    if (model === 'pixverse-v7') args.resolution = '2k';
+    const result = await server.call(name, args);
+    assert.ok(result.data.task_id, JSON.stringify(result.data));
+    const ops = server.operations.slice(before);
+    assert.equal(ops.at(-1).path, kind === 'image' ? '/v1/images/tasks' : '/v1/video/generations');
+    const body = JSON.parse(ops.at(-1).body);
+    assert.equal(body.model, model);
+    if (model === 'minimax-h3-normal') assert.equal(body.seed, 0);
+    if (model === 'pixverse-v7') assert.equal(body.audio, false);
+    if (row.capabilities.upload) {
+      assert.equal(ops.length, 2);
+      assert.equal(ops[0].path, '/v1/media');
+      assert.equal(ops[0].body.model, model);
+      assert.match((body.reference_images ?? body.image_urls)[0], /^https:\/\/offline\.example\/v1\/media\/media_/);
+    } else {
+      assert.equal(ops.length, 1);
+      assert.deepEqual(body.reference_images, args.reference_images);
+    }
+  }
+  const before = server.operations.length;
+  for (const [kind, args] of [
+    ['video', { model: 'gemini-omni-1.2-flash', reference_videos: [file] }],
+    ['video', { model: 'minimax-h3-normal', reference_audio: [file] }],
+    ['image', { model: 'muse-image-2', reference_images: [file], size: '1:1' }],
+    ['image', { model: 'kling-v4-long-image', reference_images: [file] }],
+  ]) {
+    assert.equal((await server.call(`wanapis_generate_${kind}`, { prompt: 'invalid', ...args })).isError, true);
+  }
+  assert.equal(server.operations.length, before);
 });
 
 test('content regeneration submits the original prompt and references to the source path', async (t) => {

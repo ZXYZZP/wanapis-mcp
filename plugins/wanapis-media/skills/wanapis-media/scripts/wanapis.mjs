@@ -32,6 +32,16 @@ const QUALITY = {
 };
 
 const VIDEO_MODELS = {
+  'gemini-omni-1.2-flash': {
+    family: 'native-video', billing: 'per-second', note: '3–15 秒；视频参考须搭配参考图',
+    resolution: ['720p', '1080p', '4k'], aspect: ['16:9', '9:16'], minSeconds: 3,
+    defaults: { seconds: 5, resolution: '720p' }, maxImages: 10, maxVideos: 3, videoRequiresImage: true,
+  },
+  'minimax-h3-normal': {
+    family: 'native-video', billing: 'per-second', note: '5–15 秒；支持临时媒体上传和可选 seed',
+    resolution: ['480p', '768p', '1080p'], aspect: ['16:9', '9:16', '1:1', '4:3', '3:4', '21:9'], minSeconds: 5,
+    defaults: { seconds: 5, resolution: '768p' }, maxImages: 4, maxVideos: 1, seed: true, maxSeed: 4294967295,
+  },
   'muse-video-2': { family: 'muse_v2', billing: 'per-second', note: '720p 视频；4–30 秒；最多 20 张图、5 个视频、5 段音频，媒体总数最多 20' },
   'muse-video-ext': { family: 'muse', billing: 'per-second', note: '720p 有声视频；2–10 秒，默认 10 秒；支持最多 9 张参考图' },
   'seedance-2.6': { family: 'seedance26', billing: 'per-second', note: 'Seedance 2.6，720p/1080p/4k，4–30 秒；支持本地临时媒体' },
@@ -61,6 +71,14 @@ const VIDEO_MODELS = {
 };
 
 const IMAGE_MODELS = {
+  'muse-image-2': {
+    family: 'aspect-image', async: true, note: '支持临时媒体上传，最多 10 张参考图',
+    aspect: ['auto', '1:1', '16:9', '9:16', '4:3', '3:4'], maxImages: 10,
+  },
+  'grok-imagine-image-2.0': {
+    family: 'aspect-image', async: true, note: '最多 5 张参考图；auto 仅适用于有参考图的请求',
+    aspect: ['auto', '1:1', '2:3', '3:2', '16:9', '9:16'], maxImages: 5, autoRequiresImage: true,
+  },
   'kling-image-v4': { family: 'temporary-image', async: true, note: '可灵图像 v4，支持临时媒体上传' },
   'flux-3.1-image': { family: 'temporary-image', async: true, note: 'Flux 3.1 Image，支持临时媒体上传' },
   'minimax-h3-image': { family: 'temporary-image', async: true, note: 'MiniMax H3 Image，支持临时媒体上传' },
@@ -90,12 +108,14 @@ const H3_MAX_IMAGES = 9;
 const H3_MAX_REFERENCE_VIDEOS = 3;
 const H3_MAX_REFERENCE_AUDIO = 3;
 const TEMPORARY_MEDIA_VIDEO_MODELS = [
+  'gemini-omni-1.2-flash', 'minimax-h3-normal',
   'muse-video-2', 'seedance-2.6', 'seedance-2.6-flash', 'seedance-2.6-beta',
   'seedance-2.6-flash-beta', 'seedance-2.5', 'seedance-2-5-flash', 'seedance-2.0',
   'seedance-2.0-fast', 'seedance-2.0-mini', 'kling-v4', 'kling-v4-flash',
   'kling-v4.5-preview', 'happywan', 'happywan-prime', 'happywan-beta',
 ];
 const TEMPORARY_MEDIA_IMAGE_MODELS = [
+  'muse-image-2', 'grok-imagine-image-2.0',
   'kling-image-v4', 'flux-3.1-image', 'minimax-h3-image',
   'minimax-h3-image-highspeed', 'mj-v9', 'seedream-5-5-beta',
 ];
@@ -103,6 +123,12 @@ const TEMPORARY_MEDIA_MODELS = new Set([...TEMPORARY_MEDIA_VIDEO_MODELS, ...TEMP
 function supportsTemporaryMediaUpload(model) {
   return typeof model === 'string' && TEMPORARY_MEDIA_MODELS.has(model);
 }
+
+// An owner-authenticated gateway URL cannot serve as a public reference.
+const PUBLIC_HTTPS_MODELS = new Set([
+  'pixverse-v7', 'flux-3.1-video', 'Bach-1.0-Pro-Film', 'Bach-1.0-Pro-Ads',
+  'kling-v4-long-image', 'hy-image-v3.5-preview', 'mai-image-2.7', 'mai-image-2.7-flash',
+]);
 const LEGACY_QUALITIES = ['low', 'medium', 'high'];
 
 function choice(value, allowed, field) {
@@ -198,10 +224,56 @@ function seedanceBoolean(value, field) {
   return value;
 }
 
-function seedanceSeed(value) {
+function videoSeed(value) {
   if (value === undefined) return undefined;
   if (!Number.isSafeInteger(value) || value < 0) throw new Error('seed must be a non-negative integer');
   return value;
+}
+
+// Shared by the fallback adapters, v1 descriptors and preflight checks before file uploads.
+function validateTemporaryMediaOptions(model, options) {
+  const image = IMAGE_MODELS[model];
+  if (image?.family === 'aspect-image') {
+    unsupported(options, ['quality', 'resolution', 'size', 'count', 'ratio'], model);
+    if (options.aspect !== undefined) choice(options.aspect, image.aspect, 'aspect');
+    const count = options.referenceImages?.length ?? 0;
+    if (count > image.maxImages) throw new Error(`${model} accepts at most ${image.maxImages} reference images`);
+    if (image.autoRequiresImage && options.aspect === 'auto' && !count) {
+      throw new Error('aspect auto requires reference_images');
+    }
+  }
+  const video = VIDEO_MODELS[model];
+  if (video?.family === 'native-video') {
+    unsupported(options, ['quality', 'size', 'count', 'fast_mode', 'context_ir_enabled', 'firstFrame', 'lastFrame',
+      'generateAudio', 'referenceAudio', 'returnLastFrame'], model);
+    if (!video.seed) unsupported(options, ['seed'], model);
+    if (options.seed !== undefined) {
+      const seed = videoSeed(options.seed);
+      if (video.maxSeed !== undefined && seed > video.maxSeed) {
+        throw new Error(`seed must be an integer from 0 to ${video.maxSeed}`);
+      }
+    }
+    if (options.seconds !== undefined) {
+      const seconds = positiveInteger(options.seconds, 'seconds');
+      if (seconds < video.minSeconds || seconds > 15) throw new Error(`${model} seconds must be ${video.minSeconds}–15`);
+    }
+    if (options.resolution !== undefined) choice(options.resolution, video.resolution, 'resolution');
+    if (options.ratio !== undefined && options.aspect !== undefined && options.ratio !== options.aspect) throw new Error('ratio and aspect conflict');
+    const aspect = options.aspect ?? options.ratio;
+    if (aspect !== undefined) choice(aspect, video.aspect, 'aspect');
+    if (options.imageUrl !== undefined && options.referenceImages?.length) throw new Error('image_url cannot be combined with reference_images');
+    const imageCount = (options.referenceImages?.length ?? 0) + (options.imageUrl !== undefined ? 1 : 0);
+    if (video.maxImages !== undefined && imageCount > video.maxImages) {
+      throw new Error(`${model} accepts at most ${video.maxImages} reference images`);
+    }
+    const videoCount = options.referenceVideos?.length ?? 0;
+    if (video.maxVideos !== undefined && videoCount > video.maxVideos) {
+      throw new Error(`${model} accepts at most ${video.maxVideos} reference videos`);
+    }
+    if (video.videoRequiresImage && videoCount > 0 && !imageCount) {
+      throw new Error('reference_videos requires reference_images');
+    }
+  }
 }
 
 function h3MediaContent(options = {}) {
@@ -231,6 +303,13 @@ function normalizeImageOptions(model, options = {}) {
   if (!spec) throw new Error(`unknown image model: ${model}`);
   unsupported(options, ['seconds', 'ratio', 'fast_mode', 'context_ir_enabled', 'imageUrl'], model);
   const refs = imageReferences(options.referenceImages);
+  if (spec.family === 'aspect-image') {
+    validateTemporaryMediaOptions(model, options);
+    return {
+      ...(options.aspect !== undefined ? { aspect: options.aspect } : {}),
+      ...(refs?.length ? { referenceImages: refs } : {}),
+    };
+  }
   if (spec.family === 'temporary-image') {
     unsupported(options, ['seconds', 'ratio', 'fast_mode', 'context_ir_enabled', 'imageUrl'], model);
     if (options.count !== undefined && options.count !== 1) throw new Error(`count is not supported for ${model}; use 1`);
@@ -294,6 +373,18 @@ function museReferences(options) {
 function normalizeVideoOptions(model, options = {}) {
   const spec = VIDEO_MODELS[model];
   if (!spec) throw new Error(`unknown video model: ${model}`);
+  if (spec.family === 'native-video') {
+    validateTemporaryMediaOptions(model, options);
+    const seconds = options.seconds ?? spec.defaults.seconds;
+    const resolution = options.resolution ?? spec.defaults.resolution;
+    const aspect = options.aspect ?? options.ratio;
+    const referenceImages = mediaList(options.referenceImages, 'reference_images');
+    if (options.imageUrl !== undefined) referenceImages.push(text(options.imageUrl, 'image_url'));
+    const referenceVideos = mediaList(options.referenceVideos, 'reference_videos');
+    return { seconds, resolution, referenceImages, referenceVideos,
+      ...(aspect !== undefined ? { aspect } : {}),
+      ...(options.seed !== undefined ? { seed: options.seed } : {}) };
+  }
   if (spec.family === 'muse') {
     unsupported(options, ['quality', 'size', 'count', 'fast_mode', 'context_ir_enabled', 'firstFrame', 'lastFrame', 'referenceVideos', 'referenceAudio', 'returnLastFrame', 'seed'], model);
     const seconds = positiveInteger(options.seconds ?? 10, 'seconds');
@@ -359,7 +450,7 @@ function normalizeVideoOptions(model, options = {}) {
     return { resolution, seconds, ...(aspect !== undefined ? { aspect } : {}), ...media,
       ...(options.generateAudio !== undefined ? { generateAudio: seedanceBoolean(options.generateAudio, 'generate_audio') } : {}),
       ...(options.returnLastFrame !== undefined ? { returnLastFrame: seedanceBoolean(options.returnLastFrame, 'return_last_frame') } : {}),
-      ...(options.seed !== undefined ? { seed: seedanceSeed(options.seed) } : {}) };
+      ...(options.seed !== undefined ? { seed: videoSeed(options.seed) } : {}) };
   }
   if (isSeedanceModel(model) && spec.family !== 'seedance26' && spec.family !== 'seedance26_flash') {
     unsupported(options, ['resolution', 'ratio', 'fast_mode', 'context_ir_enabled'], model);
@@ -385,7 +476,7 @@ function normalizeVideoOptions(model, options = {}) {
       ...(options.imageUrl !== undefined ? { imageUrl: options.imageUrl } : {}),
       ...(options.generateAudio !== undefined ? { generateAudio: seedanceBoolean(options.generateAudio, 'generate_audio') } : {}),
       ...(options.returnLastFrame !== undefined ? { returnLastFrame: seedanceBoolean(options.returnLastFrame, 'return_last_frame') } : {}),
-      ...(options.seed !== undefined ? { seed: seedanceSeed(options.seed) } : {}),
+      ...(options.seed !== undefined ? { seed: videoSeed(options.seed) } : {}),
     };
   }
   if (spec.family === 'reference-video') {
@@ -421,13 +512,14 @@ function buildVideoBody(model, options = {}) {
       ...(settings.aspect ? { aspect_ratio: settings.aspect } : {}),
       ...(settings.referenceImages ? { image_urls: settings.referenceImages } : {}) };
   }
-  if (spec.family === 'muse_v2') {
+  if (spec.family === 'muse_v2' || spec.family === 'native-video') {
     return { model, prompt: text(options.prompt, 'prompt'), duration: settings.seconds, resolution: settings.resolution,
       ...(settings.aspect ? { aspect_ratio: settings.aspect } : {}),
+      ...(settings.seed !== undefined ? { seed: settings.seed } : {}),
       ...(settings.generateAudio !== undefined ? { generate_audio: settings.generateAudio } : {}),
       ...(settings.referenceImages.length ? { reference_images: settings.referenceImages } : {}),
       ...(settings.referenceVideos.length ? { reference_videos: settings.referenceVideos } : {}),
-      ...(settings.referenceAudio.length ? { reference_audios: settings.referenceAudio } : {}) };
+      ...(settings.referenceAudio?.length ? { reference_audios: settings.referenceAudio } : {}) };
   }
   if (spec.family === 'h3') {
     text(options.prompt, 'prompt');
@@ -537,6 +629,9 @@ function buildImageBody(model, options = {}) {
     if (settings.aspect) flags.push(`--ar ${settings.aspect}`);
     if (settings.quality === 'low') flags.push('--q .25');
     if (flags.length) body.prompt = `${options.prompt} ${flags.join(' ')}`;
+  } else if (spec.family === 'aspect-image') {
+    text(options.prompt, 'prompt');
+    if (settings.aspect !== undefined) body.aspect_ratio = settings.aspect;
   } else if (spec.family === 'temporary-image') {
     if (settings.quality !== undefined) body.quality = settings.quality;
     if (settings.resolution !== undefined) body.resolution = settings.resolution;
@@ -558,6 +653,17 @@ function submitPath(kind, model) {
 function modelCapabilities(model) {
   const image = IMAGE_MODELS[model];
   const video = VIDEO_MODELS[model];
+  if (image?.family === 'aspect-image') return {
+    aspect: image.aspect, max_reference_images: image.maxImages, references: true, reference_fields: ['reference_images'],
+    ...(image.autoRequiresImage ? { auto_requires_image: true } : {}),
+    upload: true, async: true, billing: 'per_image', defaults: {},
+  };
+  if (video?.family === 'native-video') return {
+    resolution: video.resolution, aspect: video.aspect, seconds: { minimum: video.minSeconds, maximum: 15 },
+    reference_fields: ['reference_images', 'reference_videos'], upload: true, billing: 'per_second', defaults: video.defaults,
+    ...(video.videoRequiresImage ? { reference_videos_require_images: true } : {}),
+    ...(video.seed ? { seed: true } : {}),
+  };
   if (image?.family === 'gptimage25') return {
     quality: IMAGE25_QUALITIES, resolution: IMAGE25_RESOLUTIONS, count: { minimum: 1 },
     references: true, defaults: { quality: 'low', resolution: '1k', count: 1 },
@@ -630,12 +736,12 @@ const MEDIA_FIELDS = {
   seconds: ['integer', 'seconds', 'duration'], resolution: ['enum', 'resolution'],
   aspect: ['enum', 'aspect_ratio', 'ratio', 'size'], quality: ['enum', 'quality', 'mode'],
   count: ['integer', 'n'], reference_images: ['images', 'image_urls', 'reference_images'],
-  generate_audio: ['boolean', 'generate_audio', 'audio'],
+  generate_audio: ['boolean', 'generate_audio', 'audio'], seed: ['integer', 'seed'],
 };
 const MEDIA_INPUTS = {
   seconds: 'seconds', quality: 'quality', resolution: 'resolution', count: 'count', aspect: 'aspect',
   size: 'aspect', ratio: 'aspect', imageUrl: 'reference_images', referenceImages: 'reference_images', generateAudio: 'generate_audio',
-  referenceVideos: 'reference_videos', referenceAudio: 'reference_audios',
+  referenceVideos: 'reference_videos', referenceAudio: 'reference_audios', seed: 'seed',
 };
 const MEDIA_IMAGE_MAX = 16;
 const MEDIA_BYTE_MAX = 32 * 1024 * 1024;
@@ -659,8 +765,8 @@ function mediaParameter(name, p) {
   const spec = { type, field: p.field };
   if (type === 'integer' || type === 'images') {
     keys.push('min', 'max');
-    const low = type === 'images' ? 0 : 1;
-    const high = name === 'seconds' ? 600 : MEDIA_IMAGE_MAX;
+    const low = type === 'images' || name === 'seed' ? 0 : 1;
+    const high = name === 'seed' ? Number.MAX_SAFE_INTEGER : name === 'seconds' ? 600 : MEDIA_IMAGE_MAX;
     spec.min = mediaOwn(p, 'min') ? p.min : low;
     spec.max = mediaOwn(p, 'max') ? p.max : high;
     mediaRequire(mediaInteger(spec.min, low, high) && mediaInteger(spec.max, Math.max(1, spec.min), high));
@@ -690,6 +796,9 @@ function mediaParameter(name, p) {
 
 function mediaBuiltin(model, kind, profile) {
   mediaRequire(typeof profile === 'string' && mediaOwn(kind === 'image' ? IMAGE_MODELS : VIDEO_MODELS, profile));
+  // A profile alias must never opt a public-URL-only model into a file upload.
+  mediaRequire(!PUBLIC_HTTPS_MODELS.has(model));
+  if (model === 'minimax-h3' || model === 'minimax-h3-normal') mediaRequire(profile === model);
   const path = submitPath(kind, profile);
   return { model, kind, adapter: 'builtin', profile, path, async: path !== MEDIA_ROUTES['image-sync'] };
 }
@@ -698,6 +807,7 @@ function resolveMediaAdapter(catalog, kind, model) {
   if (!mediaKind(kind)) throw new Error('kind must be image or video');
   const entry = catalog.entries.get(model);
   if (!entry) throw new Error(`Model is absent from the public pricing catalog: ${model}`);
+  if (model === 'kling-v4-long-image') throw new Error('Direct API only: kling-v4-long-image requires skill');
   if (!mediaOwn(catalog, 'media_capability_version')) {
     if (!mediaOwn(kind === 'image' ? IMAGE_MODELS : VIDEO_MODELS, model)) throw new Error(`No verified ${kind} adapter for ${model}`);
     return mediaBuiltin(model, kind, model);
@@ -718,25 +828,39 @@ function resolveMediaAdapter(catalog, kind, model) {
   mediaRequire(mediaOwn(cap, 'billing') && mediaOwn(cap, 'parameters') && mediaRecord(cap.parameters));
   const parameters = {};
   for (const name of Object.keys(cap.parameters)) {
-    mediaRequire(kind === 'image' ? !['seconds', 'generate_audio'].includes(name) : name !== 'count');
+    mediaRequire(kind === 'image' ? !['seconds', 'generate_audio', 'seed'].includes(name) : name !== 'count');
     parameters[name] = mediaParameter(name, cap.parameters[name]);
+  }
+  if (IMAGE_MODELS[model]?.family === 'aspect-image') {
+    mediaRequire(kind === 'image' && !parameters.resolution && !parameters.count && !parameters.quality && parameters.aspect?.field !== 'size');
+  }
+  if (VIDEO_MODELS[model]?.family === 'native-video') {
+    mediaRequire(kind === 'video' && !parameters.generate_audio && !parameters.quality);
+    if (VIDEO_MODELS[model].seed) parameters.seed ??= mediaParameter('seed', { type: 'integer', field: 'seed', max: VIDEO_MODELS[model].maxSeed ?? Number.MAX_SAFE_INTEGER });
+    else mediaRequire(!parameters.seed);
   }
   mediaRequire(cap.billing !== 'per_second' || mediaOwn(parameters, 'seconds'));
   return { model, kind, adapter: cap.adapter, billing: cap.billing, parameters, entry,
     path: MEDIA_ROUTES[cap.adapter], async: cap.adapter !== 'image-sync' };
 }
 
-function genericReferences(refs, spec) {
+function genericReferences(refs, spec, model) {
   if (!Array.isArray(refs) || !mediaInteger(refs.length, spec.min, spec.max)) {
     throw new Error(`reference_images must contain ${spec.min}–${spec.max} images`);
   }
   const out = [];
+  const publicOnly = PUBLIC_HTTPS_MODELS.has(model);
   let remaining = spec.max_bytes;
   for (const ref of refs) {
     if (typeof ref !== 'string' || !ref.length) throw new Error('Invalid reference image');
+    if (publicOnly && !/^https:\/\//i.test(ref)) throw new Error(`${model} requires public HTTPS references`);
     if (/^https?:\/\//i.test(ref)) {
       let url;
       if (ref.length <= 8192 && !/[\s\\]/.test(ref)) { try { url = new URL(ref); } catch {} }
+      if (publicOnly && url && (/^\/v1\/media(?:\/|$)/.test(url.pathname) ||
+          /^(?:localhost\.?$|127\.|10\.|192\.168\.|172\.(?:1[6-9]|2\d|3[01])\.|169\.254\.|\[::1\]$)/i.test(url.hostname))) {
+        throw new Error(`${model} requires public HTTPS references`);
+      }
       if (!url?.hostname || url.username || url.password) throw new Error('Invalid reference image URL');
     } else {
       // Bound input before copying or decoding it. Base64 length determines decoded size.
@@ -758,6 +882,7 @@ function genericReferences(refs, spec) {
 /** Uses semantic names in the result, independently of the gateway's native field spelling. */
 function normalizeCatalogOptions(resolved, options = {}) {
   if (!mediaRecord(options)) throw new Error('Media options must be a plain object');
+  validateTemporaryMediaOptions(resolved.model, options);
   const { parameters } = resolved;
   const settings = {};
   for (const [option, raw] of Object.entries(options)) {
@@ -786,6 +911,8 @@ function normalizeCatalogOptions(resolved, options = {}) {
   }
   for (const [name, p] of Object.entries(parameters)) {
     const value = mediaOwn(settings, name) ? settings[name] : (mediaOwn(p, 'default') ? p.default : undefined);
+    // An implicit auto aspect applies only when a reference can supply the framing.
+    if (name === 'aspect' && value === 'auto' && IMAGE_MODELS[resolved.model]?.autoRequiresImage && !settings.reference_images?.length) continue;
     if (value === undefined) {
       if (p.type === 'images' && p.min > 0) throw new Error(`reference_images requires at least ${p.min} images`);
       continue;
@@ -793,7 +920,7 @@ function normalizeCatalogOptions(resolved, options = {}) {
     if (p.type === 'integer' && !mediaInteger(value, p.min, p.max)) throw new Error(`${name} must be an integer from ${p.min} to ${p.max}`);
     if (p.type === 'boolean' && typeof value !== 'boolean') throw new Error(`${name} must be a boolean`);
     if (p.values && !p.values.includes(value)) throw new Error(`${name} must be one of ${p.values.join(', ')}`);
-    settings[name] = p.type === 'images' ? genericReferences(value, p) : value;
+    settings[name] = p.type === 'images' ? genericReferences(value, p, resolved.model) : value;
   }
   return settings;
 }
@@ -837,6 +964,16 @@ function mediaImageRate(table, resolution) {
   return mediaTier(table, tier);
 }
 
+// A flat image descriptor can omit resolution entirely. Never select an
+// arbitrary resolution tier when there is no parameter to select it with.
+function perImageRate(entry, parameters, resolution) {
+  const table = entry.image_pricing;
+  if (!mediaOwn(entry, 'image_pricing')) return entry.model_price;
+  if (parameters.resolution) return mediaImageRate(table, resolution);
+  if (table == null || (mediaRecord(table) && !Object.keys(table).length)) return entry.model_price;
+  return mediaTier(table, undefined, true);
+}
+
 /** All generic submits and estimates check the exact selected price on the same catalog row. */
 function catalogQuote(resolved, settings, groupRatio) {
   const { entry, billing, parameters } = resolved;
@@ -859,7 +996,7 @@ function catalogQuote(resolved, settings, groupRatio) {
     if (billing === 'per_image') {
       // A flat per-image contract cannot account for non-unit async quality/resolution multipliers.
       if (tierKeys.some((key) => table[key] !== 1)) return null;
-      const rate = mediaOwn(entry, 'image_pricing') ? mediaImageRate(entry.image_pricing, settings.resolution) : entry.model_price;
+      const rate = perImageRate(entry, parameters, settings.resolution);
       if (!mediaRate(rate)) return null;
       factors = [rate, count]; breakdown = { price_per_image: rate, count }; basis = `${rate} × ${count} images`;
     } else {
@@ -935,14 +1072,24 @@ function parseCatalog(payload) {
 }
 
 function catalogRow(id, kind, entry, resolved) {
-  const spec = resolved?.profile ? (kind === 'image' ? IMAGE_MODELS : VIDEO_MODELS)[resolved.profile] : null;
-  const capabilities = spec ? modelCapabilities(resolved.profile) : resolved ? {
+  const directOnly = id === 'kling-v4-long-image';
+  const spec = (kind === 'image' ? IMAGE_MODELS : VIDEO_MODELS)[resolved?.profile ?? id];
+  const capabilities = resolved?.profile ? modelCapabilities(resolved.profile) : resolved ? {
     parameters: resolved.parameters, billing: resolved.billing,
+    ...(supportsTemporaryMediaUpload(id) ? { upload: true } : {}),
+    ...(PUBLIC_HTTPS_MODELS.has(id) ? { upload: false } : {}),
+    ...(spec?.autoRequiresImage ? { auto_requires_image: true } : {}),
+    ...(spec?.videoRequiresImage ? { reference_videos_require_images: true } : {}),
     defaults: Object.fromEntries(Object.entries(resolved.parameters).filter(([, p]) => Object.hasOwn(p, 'default')).map(([k, p]) => [k, p.default])),
   } : null;
+  let note = 'Uses the gateway media descriptor.';
+  if (directOnly) note = 'Direct API only. Supply skill and omit size and aspect_ratio.';
+  else if (!resolved) note = 'Upgrade required: unsupported or invalid media descriptor.';
+  else if (PUBLIC_HTTPS_MODELS.has(id)) note = 'Reference media must use public HTTPS URLs.';
+  else if (resolved.profile || spec?.autoRequiresImage || spec?.videoRequiresImage) note = spec.note;
   return {
-    model: id, kind, generatable: Boolean(resolved), status: resolved ? 'supported' : 'upgrade-required',
-    adapter: resolved?.adapter ?? null, note: spec?.note ?? (resolved ? 'Uses the gateway media descriptor.' : 'Upgrade required: unsupported or invalid media descriptor.'),
+    model: id, kind, generatable: Boolean(resolved), status: resolved ? 'supported' : directOnly ? 'direct-api-only' : 'upgrade-required',
+    adapter: resolved?.adapter ?? null, note,
     price: entry.model_price ?? null, tiers: entry.video_pricing ?? entry.image_pricing ?? null,
     image_tier_ratios: entry.image_tier_ratios ?? null, video_pricing_meta: entry.video_pricing_meta ?? null,
     video_input_meta: entry.video_input_meta ?? null, enable_groups: entry.enable_groups ?? [], capabilities,
@@ -984,11 +1131,11 @@ function normalizeEstimateOptions(model, options = {}) {
   const groupRatio = options.group_ratio ?? 1;
   if (!finiteRate(groupRatio)) throw new Error('group_ratio must be a finite non-negative number');
   let settings;
-  if (IMAGE_MODELS[model]?.family === 'gptimage25') settings = normalizeImageOptions(model, options);
+  if (['gptimage25', 'aspect-image'].includes(IMAGE_MODELS[model]?.family)) settings = normalizeImageOptions(model, options);
   else if (VIDEO_MODELS[model]?.family === 'muse') {
     const { referenceImages, ...spec } = normalizeVideoOptions(model, options);
     settings = { ...spec, reference_image_count: referenceImages?.length ?? 0 };
-  } else if (VIDEO_MODELS[model]?.family === 'h3') settings = normalizeVideoOptions(model, options);
+  } else if (['h3', 'native-video'].includes(VIDEO_MODELS[model]?.family)) settings = normalizeVideoOptions(model, options);
   else {
     if (options.quality !== undefined && !['low', 'medium', 'high'].includes(options.quality)) throw new Error('quality must be low, medium or high for this model');
     for (const field of ['resolution', 'ratio', 'fast_mode', 'context_ir_enabled', 'referenceImages', 'firstFrame', 'lastFrame', 'referenceVideos', 'referenceAudio']) {
@@ -1010,7 +1157,8 @@ function estimateSettings(settings) {
   const images = settings.referenceImages ?? settings.reference_images;
   const frames = Number(Boolean(settings.firstFrame)) + Number(Boolean(settings.lastFrame)) + Number(Boolean(settings.imageUrl));
   if (images || frames) out.reference_image_count = (images?.length ?? 0) + frames;
-  if (settings.referenceVideos) out.reference_video_count = settings.referenceVideos.length;
+  const videos = settings.referenceVideos ?? settings.reference_videos;
+  if (videos) out.reference_video_count = videos.length;
   if (settings.referenceAudio) out.reference_audio_count = settings.referenceAudio.length;
   return out;
 }
@@ -1018,6 +1166,15 @@ function estimateSettings(settings) {
 function unavailable(model, groupRatio, note, settings) {
   return { model, estimate: null, currency: 'CNY', group_ratio: groupRatio,
     group_ratio_source: 'user_assumption', settings: estimateSettings(settings), note };
+}
+
+function estimateMediaRate(resolved, settings, groupRatio, pricingVersion) {
+  const { model, billing } = resolved;
+  const quote = catalogQuote(resolved, settings, groupRatio);
+  if (!quote) return unavailable(model, groupRatio, 'Selected media pricing or billing defaults are missing or invalid', settings);
+  return { model, ...quote, settings: estimateSettings(settings), currency: 'CNY', group_ratio: groupRatio,
+    group_ratio_source: 'user_assumption', pricing_version: pricingVersion,
+    note: billing === 'image_tiers' ? `${PRICE_NOTE} Tier precharge only; actual usage can change the final charge.` : PRICE_NOTE };
 }
 
 function quoted(model, rawAmount, groupRatio, details) {
@@ -1069,11 +1226,7 @@ function estimateCost(catalog, model, options = {}) {
     } catch (e) { return unavailable(model, groupRatio, e.message, {}); }
     if (resolved.adapter !== 'builtin') {
       settings = normalizeCatalogOptions(resolved, inputs);
-      const quote = catalogQuote(resolved, settings, groupRatio);
-      if (!quote) return unavailable(model, groupRatio, 'Selected media pricing or billing defaults are missing or invalid', settings);
-      return { model, ...quote, settings: estimateSettings(settings), currency: 'CNY', group_ratio: groupRatio,
-        group_ratio_source: 'user_assumption', pricing_version: catalog.pricing_version,
-        note: resolved.billing === 'image_tiers' ? `${PRICE_NOTE} Tier precharge only; actual usage can change the final charge.` : PRICE_NOTE };
+      return estimateMediaRate(resolved, settings, groupRatio, catalog.pricing_version);
     }
     profile = resolved.profile;
     settings = (kind === 'image' ? normalizeImageOptions : normalizeVideoOptions)(profile, inputs);
@@ -1081,6 +1234,10 @@ function estimateCost(catalog, model, options = {}) {
     settings = normalizeVideoOptions(profile, inputs);
   } else {
     settings = normalizeEstimateOptions(profile, options).settings;
+  }
+  if (VIDEO_MODELS[profile]?.family === 'native-video' || IMAGE_MODELS[profile]?.family === 'aspect-image') {
+    const billing = VIDEO_MODELS[profile] ? 'per_second' : 'per_image';
+    return estimateMediaRate({ model, entry, billing, parameters: {} }, settings, groupRatio, catalog.pricing_version);
   }
   if (VIDEO_MODELS[profile]?.family === 'seedance_flash' && settings.referenceVideos?.length) {
     return unavailable(model, groupRatio, 'Seedance Flash reference-video input pricing and reservation cannot be determined from the output rates', settings);
@@ -1511,12 +1668,10 @@ const HELP = `WanAPIs 生图/生视频 CLI
   upload <本地文件> --media-type image|video|audio [--model <m>] [--binding <asset_id>]
       默认 H3，返回 asset_id；支持的视频/图片模型返回 owner-authenticated gateway URL。
       上传免费，不创建任务；默认 TTL 六小时。verify-media 做 $0 readiness 检查，delete-media 立即撤销。
-      临时视频模型: muse-video-2, seedance-2.6, seedance-2.6-flash,
-        seedance-2.6-beta, seedance-2.6-flash-beta, seedance-2.5,
-        seedance-2-5-flash, seedance-2.0, seedance-2.0-fast, seedance-2.0-mini,
-        kling-v4, kling-v4-flash, kling-v4.5-preview, happywan, happywan-prime, happywan-beta
-      临时图片模型: kling-image-v4, flux-3.1-image, minimax-h3-image,
-        minimax-h3-image-highspeed, mj-v9, seedream-5-5-beta
+      临时视频模型: ${TEMPORARY_MEDIA_VIDEO_MODELS.join(', ')}
+      临时图片模型: ${TEMPORARY_MEDIA_IMAGE_MODELS.join(', ')}
+      仅接受公网 HTTPS 参考素材: ${[...PUBLIC_HTTPS_MODELS].join(', ')}
+      kling-v4-long-image 仅支持直接调用 API，必须提供 skill，禁止传 size 和 aspect_ratio。
   verify-media <media_id>
       GET /v1/media/<id>，返回 ready 元数据并验证仍归当前 key 所有。
   delete-media <media_id>
@@ -1573,6 +1728,7 @@ async function main() {
     const temporaryModel = supportsTemporaryMediaUpload(model) ? model :
       (supportsTemporaryMediaUpload(resolved.profile) ? resolved.profile : null);
     if (temporaryModel) {
+      validateTemporaryMediaOptions(temporaryModel, options);
       const referenceImages = await resolveTemporaryMediaList(options.referenceImages, 'image', temporaryModel);
       options = { ...options, ...(referenceImages !== undefined ? { referenceImages } : {}) };
     }
@@ -1625,6 +1781,7 @@ async function main() {
     const temporaryModel = supportsTemporaryMediaUpload(model) ? model :
       (supportsTemporaryMediaUpload(resolved.profile) ? resolved.profile : null);
     if (temporaryModel) {
+      validateTemporaryMediaOptions(temporaryModel, options);
       const referenceImages = await resolveTemporaryMediaList(options.referenceImages, 'image', temporaryModel);
       const referenceVideos = await resolveTemporaryMediaList(options.referenceVideos, 'video', temporaryModel);
       const referenceAudio = await resolveTemporaryMediaList(options.referenceAudio, 'audio', temporaryModel);

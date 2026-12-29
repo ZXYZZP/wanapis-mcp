@@ -110,14 +110,44 @@ node scripts/wanapis.mjs video "@Image1 turns toward @Audio1" \
   --reference-audio ./rain.wav --out ./muse2.mp4
 ```
 
+## Choosing a model and reference source
+
+Run `node scripts/wanapis.mjs models` and use the exact ID of a
+`generatable: true` entry. See [model limits](reference/models.md) for aspect
+ratios and reference counts. Four additions accept local paths via `POST /v1/media`.
+
+- `gemini-omni-1.2-flash` accepts 3–15 seconds at `720p`, `1080p` or `4k`.
+  Up to 10 images and 3 videos; pair every request using `--reference-video` with at least one `--reference-image`.
+- `minimax-h3-normal` accepts 5–15 seconds at `480p`, `768p` or `1080p`, up to 4 images and 1 video, and an
+  optional `--seed` (`0`–`4294967295`). Omit `--generate-audio` and `--reference-audio` for both videos.
+- `muse-image-2` accepts up to 10 images. `grok-imagine-image-2.0` accepts up to
+  5 and requires a reference image for `--aspect auto`. Both use `--aspect`.
+  Omit `--resolution`, `--size` and `--count`.
+
+```sh
+node scripts/wanapis.mjs image "Paint this scene at dusk" --model muse-image-2 \
+  --reference-image ./scene.png --aspect 16:9 --out ./dusk.png
+```
+
+**Use public HTTPS URLs only** for references with `pixverse-v7`, `flux-3.1-video`,
+`Bach-1.0-Pro-Film`, `Bach-1.0-Pro-Ads`, `hy-image-v3.5-preview`, `mai-image-2.7`
+and `mai-image-2.7-flash`. Keep the Bach IDs case-sensitive. For `pixverse-v7`,
+use lowercase `--resolution 2k`. Audio defaults to off. Authenticated `/v1/media`
+URLs cannot be used as public references.
+
+`kling-v4-long-image` also requires public HTTPS references. It is **direct API
+only**. Supply `skill` and omit `size` and `aspect_ratio`. Skip MCP and CLI generation
+for this model.
+
 ## Temporary media and privacy
 
 `upload` works for all temporary-media video models
-(`muse-video-2`, `seedance-2.6`, `seedance-2.6-flash`, their beta variants,
+(`gemini-omni-1.2-flash`, `minimax-h3-normal`, `muse-video-2`,
+`seedance-2.6`, `seedance-2.6-flash`, their beta variants,
 `seedance-2.5`, `seedance-2-5-flash`, `seedance-2.0`, `seedance-2.0-fast`,
 `seedance-2.0-mini`, `kling-v4`, `kling-v4-flash`, `kling-v4.5-preview`,
 `happywan`, `happywan-prime`, `happywan-beta`) and image models
-(`kling-image-v4`, `flux-3.1-image`, `minimax-h3-image`,
+(`muse-image-2`, `grok-imagine-image-2.0`, `kling-image-v4`, `flux-3.1-image`, `minimax-h3-image`,
 `minimax-h3-image-highspeed`, `mj-v9`, `seedream-5-5-beta`).
 `minimax-h3` stays on `POST /v1/videos/assets` and returns an `asset_id`.
 
@@ -138,11 +168,11 @@ sensitive material that should never leave WanAPI's processing boundary.
 
 All variants are asynchronous. Quality and resolution are independent, with
 explicit defaults of low / 1k / one image. Repeat `--reference-image` for editing.
-Local paths are automatically uploaded for the six temporary-media image models.
+Use publicly reachable image URLs for these GPT Image variants.
 
 ## MiniMax H3
 
-H3 uses native resolution rather than generic `quality`. Defaults are 4 seconds /
+`minimax-h3` uses native resolution. Defaults are 4 seconds /
 768P / 9:16 / fast off / IR on. It accepts up to 9 images including frame roles,
 up to 3 reference videos and 3 audio clips. Local H3 files use `asset_id` handles
 from `POST /v1/videos/assets`. H3 handles are rejected by non-H3 models.

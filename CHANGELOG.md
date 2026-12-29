@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.3.2 — 2026-12-30
+
+- Add 12 media models across catalog discovery, cost estimation, MCP tools and the standalone Skill (`skills/wanapis-media.zip`), keeping the exact 12 MCP tools:
+  - 6 video models: `gemini-omni-1.2-flash` (`720p`/`1080p`/`4k`), `minimax-h3-normal` (`480p`/`768p`/`1080p`), `pixverse-v7` (`480p`/`720p`/`1080p`/`2k`), `flux-3.1-video` (`720p`/`1080p`/`2k`/`4k`), `Bach-1.0-Pro-Film` and `Bach-1.0-Pro-Ads` (`480p`/`1080p`/`4k`).
+  - 6 async image models: `muse-image-2`, `grok-imagine-image-2.0`, `hy-image-v3.5-preview` (`1K`/`2K`/`4K`), `mai-image-2.7` (`1K`/`2K`), `mai-image-2.7-flash` (`1K`/`2K`), plus REST direct-API documentation for 8-tier `kling-v4-long-image`.
+- Enable owner-authenticated temporary media upload (`POST /v1/media`) for `gemini-omni-1.2-flash`, `minimax-h3-normal`, `muse-image-2` and `grok-imagine-image-2.0`, while keeping public HTTP(S) reference URL validation for the 8 URL-reference models (`pixverse-v7`, `flux-3.1-video`, `Bach-1.0-Pro-Film`, `Bach-1.0-Pro-Ads`, `kling-v4-long-image`, `hy-image-v3.5-preview`, `mai-image-2.7`, `mai-image-2.7-flash`).
+- Enforce pre-upload reference image/video count caps and uint32 `seed` validation before making any network requests.
+
 ## 0.3.1 — 2026-12-24
 
 - Expand owner-authenticated temporary media upload (`POST /v1/media`) across all 16 supported video models (including `muse-video-2`, `seedance-2.6*`, `kling-v4*`, `happywan*`) and 6 async image models (`kling-image-v4`, `flux-3.1-image`, `minimax-h3-image*`, `mj-v9`, `seedream-5-5-beta`), while keeping `minimax-h3` on `/v1/videos/assets`.

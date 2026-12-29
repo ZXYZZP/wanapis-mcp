@@ -1,4 +1,4 @@
-import { IMAGE_MODELS, VIDEO_MODELS, buildImageBody, buildVideoBody, submitPath, supportsTemporaryMediaUpload } from './models.js';
+import { IMAGE_MODELS, VIDEO_MODELS, PUBLIC_HTTPS_MODELS, buildImageBody, buildVideoBody, submitPath, supportsTemporaryMediaUpload, validateTemporaryMediaOptions } from './models.js';
 
 // Catalog data selects from these native fields and local routes; it cannot define a
 // request URL, authentication, executable code, body template, or arbitrary mapping.
@@ -9,12 +9,12 @@ const MEDIA_FIELDS = {
   seconds: ['integer', 'seconds', 'duration'], resolution: ['enum', 'resolution'],
   aspect: ['enum', 'aspect_ratio', 'ratio', 'size'], quality: ['enum', 'quality', 'mode'],
   count: ['integer', 'n'], reference_images: ['images', 'image_urls', 'reference_images'],
-  generate_audio: ['boolean', 'generate_audio', 'audio'],
+  generate_audio: ['boolean', 'generate_audio', 'audio'], seed: ['integer', 'seed'],
 };
 const MEDIA_INPUTS = {
   seconds: 'seconds', quality: 'quality', resolution: 'resolution', count: 'count', aspect: 'aspect',
   size: 'aspect', ratio: 'aspect', imageUrl: 'reference_images', referenceImages: 'reference_images', generateAudio: 'generate_audio',
-  referenceVideos: 'reference_videos', referenceAudio: 'reference_audios',
+  referenceVideos: 'reference_videos', referenceAudio: 'reference_audios', seed: 'seed',
 };
 const MEDIA_IMAGE_MAX = 16;
 const MEDIA_BYTE_MAX = 32 * 1024 * 1024;
@@ -38,8 +38,8 @@ function mediaParameter(name, p) {
   const spec = { type, field: p.field };
   if (type === 'integer' || type === 'images') {
     keys.push('min', 'max');
-    const low = type === 'images' ? 0 : 1;
-    const high = name === 'seconds' ? 600 : MEDIA_IMAGE_MAX;
+    const low = type === 'images' || name === 'seed' ? 0 : 1;
+    const high = name === 'seed' ? Number.MAX_SAFE_INTEGER : name === 'seconds' ? 600 : MEDIA_IMAGE_MAX;
     spec.min = mediaOwn(p, 'min') ? p.min : low;
     spec.max = mediaOwn(p, 'max') ? p.max : high;
     mediaRequire(mediaInteger(spec.min, low, high) && mediaInteger(spec.max, Math.max(1, spec.min), high));
@@ -69,6 +69,9 @@ function mediaParameter(name, p) {
 
 function mediaBuiltin(model, kind, profile) {
   mediaRequire(typeof profile === 'string' && mediaOwn(kind === 'image' ? IMAGE_MODELS : VIDEO_MODELS, profile));
+  // A profile alias must never opt a public-URL-only model into a file upload.
+  mediaRequire(!PUBLIC_HTTPS_MODELS.has(model));
+  if (model === 'minimax-h3' || model === 'minimax-h3-normal') mediaRequire(profile === model);
   const path = submitPath(kind, profile);
   return { model, kind, adapter: 'builtin', profile, path, async: path !== MEDIA_ROUTES['image-sync'] };
 }
@@ -77,6 +80,7 @@ export function resolveMediaAdapter(catalog, kind, model) {
   if (!mediaKind(kind)) throw new Error('kind must be image or video');
   const entry = catalog.entries.get(model);
   if (!entry) throw new Error(`Model is absent from the public pricing catalog: ${model}`);
+  if (model === 'kling-v4-long-image') throw new Error('Direct API only: kling-v4-long-image requires skill');
   if (!mediaOwn(catalog, 'media_capability_version')) {
     if (!mediaOwn(kind === 'image' ? IMAGE_MODELS : VIDEO_MODELS, model)) throw new Error(`No verified ${kind} adapter for ${model}`);
     return mediaBuiltin(model, kind, model);
@@ -97,25 +101,39 @@ export function resolveMediaAdapter(catalog, kind, model) {
   mediaRequire(mediaOwn(cap, 'billing') && mediaOwn(cap, 'parameters') && mediaRecord(cap.parameters));
   const parameters = {};
   for (const name of Object.keys(cap.parameters)) {
-    mediaRequire(kind === 'image' ? !['seconds', 'generate_audio'].includes(name) : name !== 'count');
+    mediaRequire(kind === 'image' ? !['seconds', 'generate_audio', 'seed'].includes(name) : name !== 'count');
     parameters[name] = mediaParameter(name, cap.parameters[name]);
+  }
+  if (IMAGE_MODELS[model]?.family === 'aspect-image') {
+    mediaRequire(kind === 'image' && !parameters.resolution && !parameters.count && !parameters.quality && parameters.aspect?.field !== 'size');
+  }
+  if (VIDEO_MODELS[model]?.family === 'native-video') {
+    mediaRequire(kind === 'video' && !parameters.generate_audio && !parameters.quality);
+    if (VIDEO_MODELS[model].seed) parameters.seed ??= mediaParameter('seed', { type: 'integer', field: 'seed', max: VIDEO_MODELS[model].maxSeed ?? Number.MAX_SAFE_INTEGER });
+    else mediaRequire(!parameters.seed);
   }
   mediaRequire(cap.billing !== 'per_second' || mediaOwn(parameters, 'seconds'));
   return { model, kind, adapter: cap.adapter, billing: cap.billing, parameters, entry,
     path: MEDIA_ROUTES[cap.adapter], async: cap.adapter !== 'image-sync' };
 }
 
-function genericReferences(refs, spec) {
+function genericReferences(refs, spec, model) {
   if (!Array.isArray(refs) || !mediaInteger(refs.length, spec.min, spec.max)) {
     throw new Error(`reference_images must contain ${spec.min}–${spec.max} images`);
   }
   const out = [];
+  const publicOnly = PUBLIC_HTTPS_MODELS.has(model);
   let remaining = spec.max_bytes;
   for (const ref of refs) {
     if (typeof ref !== 'string' || !ref.length) throw new Error('Invalid reference image');
+    if (publicOnly && !/^https:\/\//i.test(ref)) throw new Error(`${model} requires public HTTPS references`);
     if (/^https?:\/\//i.test(ref)) {
       let url;
       if (ref.length <= 8192 && !/[\s\\]/.test(ref)) { try { url = new URL(ref); } catch {} }
+      if (publicOnly && url && (/^\/v1\/media(?:\/|$)/.test(url.pathname) ||
+          /^(?:localhost\.?$|127\.|10\.|192\.168\.|172\.(?:1[6-9]|2\d|3[01])\.|169\.254\.|\[::1\]$)/i.test(url.hostname))) {
+        throw new Error(`${model} requires public HTTPS references`);
+      }
       if (!url?.hostname || url.username || url.password) throw new Error('Invalid reference image URL');
     } else {
       // Bound input before copying or decoding it. Base64 length determines decoded size.
@@ -137,6 +155,7 @@ function genericReferences(refs, spec) {
 /** Uses semantic names in the result, independently of the gateway's native field spelling. */
 export function normalizeCatalogOptions(resolved, options = {}) {
   if (!mediaRecord(options)) throw new Error('Media options must be a plain object');
+  validateTemporaryMediaOptions(resolved.model, options);
   const { parameters } = resolved;
   const settings = {};
   for (const [option, raw] of Object.entries(options)) {
@@ -165,6 +184,8 @@ export function normalizeCatalogOptions(resolved, options = {}) {
   }
   for (const [name, p] of Object.entries(parameters)) {
     const value = mediaOwn(settings, name) ? settings[name] : (mediaOwn(p, 'default') ? p.default : undefined);
+    // An implicit auto aspect applies only when a reference can supply the framing.
+    if (name === 'aspect' && value === 'auto' && IMAGE_MODELS[resolved.model]?.autoRequiresImage && !settings.reference_images?.length) continue;
     if (value === undefined) {
       if (p.type === 'images' && p.min > 0) throw new Error(`reference_images requires at least ${p.min} images`);
       continue;
@@ -172,7 +193,7 @@ export function normalizeCatalogOptions(resolved, options = {}) {
     if (p.type === 'integer' && !mediaInteger(value, p.min, p.max)) throw new Error(`${name} must be an integer from ${p.min} to ${p.max}`);
     if (p.type === 'boolean' && typeof value !== 'boolean') throw new Error(`${name} must be a boolean`);
     if (p.values && !p.values.includes(value)) throw new Error(`${name} must be one of ${p.values.join(', ')}`);
-    settings[name] = p.type === 'images' ? genericReferences(value, p) : value;
+    settings[name] = p.type === 'images' ? genericReferences(value, p, resolved.model) : value;
   }
   return settings;
 }
@@ -216,6 +237,16 @@ function mediaImageRate(table, resolution) {
   return mediaTier(table, tier);
 }
 
+// A flat image descriptor can omit resolution entirely. Never select an
+// arbitrary resolution tier when there is no parameter to select it with.
+function perImageRate(entry, parameters, resolution) {
+  const table = entry.image_pricing;
+  if (!mediaOwn(entry, 'image_pricing')) return entry.model_price;
+  if (parameters.resolution) return mediaImageRate(table, resolution);
+  if (table == null || (mediaRecord(table) && !Object.keys(table).length)) return entry.model_price;
+  return mediaTier(table, undefined, true);
+}
+
 /** All generic submits and estimates check the exact selected price on the same catalog row. */
 export function catalogQuote(resolved, settings, groupRatio) {
   const { entry, billing, parameters } = resolved;
@@ -238,7 +269,7 @@ export function catalogQuote(resolved, settings, groupRatio) {
     if (billing === 'per_image') {
       // A flat per-image contract cannot account for non-unit async quality/resolution multipliers.
       if (tierKeys.some((key) => table[key] !== 1)) return null;
-      const rate = mediaOwn(entry, 'image_pricing') ? mediaImageRate(entry.image_pricing, settings.resolution) : entry.model_price;
+      const rate = perImageRate(entry, parameters, settings.resolution);
       if (!mediaRate(rate)) return null;
       factors = [rate, count]; breakdown = { price_per_image: rate, count }; basis = `${rate} × ${count} images`;
     } else {

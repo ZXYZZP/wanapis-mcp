@@ -5,6 +5,7 @@ global.fetch = async (input, options = {}) => {
   const url = new URL(String(input));
   if (url.pathname === '/api/pricing') {
     if (new Headers(options.headers).has('authorization')) throw new Error('Public catalog leaked Authorization');
+    if (process.env.CATALOG_SCENARIO === 'expanded') return Response.json(require('./expanded-catalog.cjs')());
     const data = process.env.CATALOG_SCENARIO === 'contract' ? require('./contract-catalog.cjs')() : require('./catalog.cjs');
     if (process.env.CATALOG_SCENARIO === 'media-upload') {
       data.data.push(
@@ -30,7 +31,7 @@ global.fetch = async (input, options = {}) => {
       throw new Error(`Unexpected body: ${JSON.stringify(body)}`);
     }
     if (body.model === 'muse-video-ext') return new Response(JSON.stringify({ code: 'success', data: { task_id: 'muse-offline', status: 'submitted' } }));
-    if (body.model === 'catalog-only-video') return new Response(JSON.stringify({ data: { task_id: 'video-fixture' } }));
+    if (['catalog-only-video', 'pixverse-v7'].includes(body.model)) return new Response(JSON.stringify({ data: { task_id: 'video-fixture' } }));
     if (body.model === 'minimax-h3') return new Response(JSON.stringify({ id: 'video-fixture', task_id: 'video-fixture', status: 'queued' }));
     return new Response(JSON.stringify({ data: { task_id: 'image-fixture' } }));
   }

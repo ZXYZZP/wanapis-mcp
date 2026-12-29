@@ -223,6 +223,26 @@ test('standalone CLI discovers, quotes and submits models introduced solely in t
   assert.deepEqual(image.media, ['https://cdn.example/image.png']);
 });
 
+test('standalone CLI uses the expanded descriptors for temporary images and public video requests', () => {
+  const env = { CATALOG_SCENARIO: 'expanded' };
+  const rows = cli(['models'], undefined, env);
+  assert.equal(rows.filter(r => r.generatable).length, 11);
+  const dir = mkdtempSync(join(tmpdir(), 'wanapis-skill-catalog-'));
+  try {
+    const file = join(dir, 'ref.png');
+    writeFileSync(file, 'png fixture');
+    const image = 'grok-imagine-image-2.0';
+    const result = cli(['image', 'edit', '--model', image, '--aspect', 'auto', '--reference-image', file],
+      { model: image, prompt: 'edit', aspect_ratio: 'auto', image_urls: ['https://offline.example/v1/media/media_00000000000000000000000000000001'] }, env);
+    assert.equal(result.status, 'success');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+  const model = 'pixverse-v7';
+  assert.equal(cli(['video', 'scene', '--model', model, '--resolution', '2k'],
+    { model, prompt: 'scene', resolution: '2k', duration: 5, audio: false }, env).status, 'success');
+});
+
 test('standalone CLI uploads, verifies and deletes authenticated temporary media', () => {
   const dir = mkdtempSync(join(tmpdir(), 'wanapis-skill-media-'));
   try {

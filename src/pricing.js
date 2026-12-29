@@ -10,11 +10,11 @@ export function normalizeEstimateOptions(model, options = {}) {
   const groupRatio = options.group_ratio ?? 1;
   if (!finiteRate(groupRatio)) throw new Error('group_ratio must be a finite non-negative number');
   let settings;
-  if (IMAGE_MODELS[model]?.family === 'gptimage25') settings = normalizeImageOptions(model, options);
+  if (['gptimage25', 'aspect-image'].includes(IMAGE_MODELS[model]?.family)) settings = normalizeImageOptions(model, options);
   else if (VIDEO_MODELS[model]?.family === 'muse') {
     const { referenceImages, ...spec } = normalizeVideoOptions(model, options);
     settings = { ...spec, reference_image_count: referenceImages?.length ?? 0 };
-  } else if (VIDEO_MODELS[model]?.family === 'h3') settings = normalizeVideoOptions(model, options);
+  } else if (['h3', 'native-video'].includes(VIDEO_MODELS[model]?.family)) settings = normalizeVideoOptions(model, options);
   else {
     if (options.quality !== undefined && !['low', 'medium', 'high'].includes(options.quality)) throw new Error('quality must be low, medium or high for this model');
     for (const field of ['resolution', 'ratio', 'fast_mode', 'context_ir_enabled', 'referenceImages', 'firstFrame', 'lastFrame', 'referenceVideos', 'referenceAudio']) {
@@ -36,7 +36,8 @@ function estimateSettings(settings) {
   const images = settings.referenceImages ?? settings.reference_images;
   const frames = Number(Boolean(settings.firstFrame)) + Number(Boolean(settings.lastFrame)) + Number(Boolean(settings.imageUrl));
   if (images || frames) out.reference_image_count = (images?.length ?? 0) + frames;
-  if (settings.referenceVideos) out.reference_video_count = settings.referenceVideos.length;
+  const videos = settings.referenceVideos ?? settings.reference_videos;
+  if (videos) out.reference_video_count = videos.length;
   if (settings.referenceAudio) out.reference_audio_count = settings.referenceAudio.length;
   return out;
 }
@@ -44,6 +45,15 @@ function estimateSettings(settings) {
 function unavailable(model, groupRatio, note, settings) {
   return { model, estimate: null, currency: 'CNY', group_ratio: groupRatio,
     group_ratio_source: 'user_assumption', settings: estimateSettings(settings), note };
+}
+
+function estimateMediaRate(resolved, settings, groupRatio, pricingVersion) {
+  const { model, billing } = resolved;
+  const quote = catalogQuote(resolved, settings, groupRatio);
+  if (!quote) return unavailable(model, groupRatio, 'Selected media pricing or billing defaults are missing or invalid', settings);
+  return { model, ...quote, settings: estimateSettings(settings), currency: 'CNY', group_ratio: groupRatio,
+    group_ratio_source: 'user_assumption', pricing_version: pricingVersion,
+    note: billing === 'image_tiers' ? `${PRICE_NOTE} Tier precharge only; actual usage can change the final charge.` : PRICE_NOTE };
 }
 
 function quoted(model, rawAmount, groupRatio, details) {
@@ -95,11 +105,7 @@ export function estimateCost(catalog, model, options = {}) {
     } catch (e) { return unavailable(model, groupRatio, e.message, {}); }
     if (resolved.adapter !== 'builtin') {
       settings = normalizeCatalogOptions(resolved, inputs);
-      const quote = catalogQuote(resolved, settings, groupRatio);
-      if (!quote) return unavailable(model, groupRatio, 'Selected media pricing or billing defaults are missing or invalid', settings);
-      return { model, ...quote, settings: estimateSettings(settings), currency: 'CNY', group_ratio: groupRatio,
-        group_ratio_source: 'user_assumption', pricing_version: catalog.pricing_version,
-        note: resolved.billing === 'image_tiers' ? `${PRICE_NOTE} Tier precharge only; actual usage can change the final charge.` : PRICE_NOTE };
+      return estimateMediaRate(resolved, settings, groupRatio, catalog.pricing_version);
     }
     profile = resolved.profile;
     settings = (kind === 'image' ? normalizeImageOptions : normalizeVideoOptions)(profile, inputs);
@@ -107,6 +113,10 @@ export function estimateCost(catalog, model, options = {}) {
     settings = normalizeVideoOptions(profile, inputs);
   } else {
     settings = normalizeEstimateOptions(profile, options).settings;
+  }
+  if (VIDEO_MODELS[profile]?.family === 'native-video' || IMAGE_MODELS[profile]?.family === 'aspect-image') {
+    const billing = VIDEO_MODELS[profile] ? 'per_second' : 'per_image';
+    return estimateMediaRate({ model, entry, billing, parameters: {} }, settings, groupRatio, catalog.pricing_version);
   }
   if (VIDEO_MODELS[profile]?.family === 'seedance_flash' && settings.referenceVideos?.length) {
     return unavailable(model, groupRatio, 'Seedance Flash reference-video input pricing and reservation cannot be determined from the output rates', settings);
