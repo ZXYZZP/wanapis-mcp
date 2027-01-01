@@ -29,6 +29,7 @@ import {
   ListPromptsRequestSchema, GetPromptRequestSchema, ErrorCode, McpError,
 } from '@modelcontextprotocol/sdk/types.js';
 import { WanApisClient, extractMediaUrls, taskStatus } from './client.js';
+import { taskMedia } from './media-urls.js';
 import {
   buildRegenerationBody,
   buildPromptOptimizationBody,
@@ -324,8 +325,8 @@ const TOOLS = [
     description:
       'Check an async generation task. Returns status, progress, billing (reserved/charged/refunded CNY), ' +
       'the real cost once settled, and media URLs or prompt text when done. ' +
-      'IMPORTANT: gateway video proxy URLs (/v1/videos/.../content) require your WanAPIs key — opening one in a browser returns 401 — ' +
-      'whereas async image tasks return public upstream CDN URLs directly. Pass save_dir to download files locally before upstream links expire (~24h). ' +
+      'Gateway image and video URLs require your WanAPIs key. Opening them in a browser can return 401. ' +
+      'Direct CDN links use no API key. Pass save_dir to download files before the links expire (~24h). ' +
       'H3 billing may remain pending_usage after the result succeeds; the reserved amount is not the final charge.',
     inputSchema: {
       type: 'object',
@@ -740,7 +741,7 @@ server.setRequestHandler(CallToolRequestSchema, async (req) => {
           for (const [i, url] of urls.entries()) {
             const base = urls.length > 1 ? `${a.task_id}-${i + 1}` : a.task_id;
             try { saved.push(await client.download(url, a.save_dir, base)); }
-            catch (e) { saved.push({ url, error: String(e?.message ?? e) }); }
+            catch (e) { saved.push({ error: String(e?.message ?? e) }); }
           }
         }
         return ok({ status: 'success', images: urls, saved });
@@ -760,7 +761,7 @@ server.setRequestHandler(CallToolRequestSchema, async (req) => {
 
       const payload = await client.fetchTask(a.kind ?? 'video', a.task_id);
       const st = taskStatus(payload);
-      const urls = extractMediaUrls(payload);
+      const { urls, note } = taskMedia(extractMediaUrls(payload), client.baseUrl, a.task_id, 'save_dir');
 
       // 只在任务真的成功后才下载 —— 失败/进行中的 result_url 取回来是错误页。
       let saved;
@@ -769,27 +770,20 @@ server.setRequestHandler(CallToolRequestSchema, async (req) => {
         for (const [i, url] of urls.entries()) {
           const base = urls.length > 1 ? `${a.task_id}-${i + 1}` : a.task_id;
           try {
-            saved.push(await client.download(url, a.save_dir, base));
+            saved.push(await client.download(url, a.save_dir, base, a.task_id));
           } catch (e) {
-            saved.push({ url, error: String(e.message ?? e) });
+            saved.push({ error: String(e.message ?? e) });
           }
         }
       }
-
-      const gatewayHost = new URL(client.baseUrl).host;
-      const needsKey = urls.some((u) => {
-        try { return new URL(u).host === gatewayHost; } catch { return false; }
-      });
 
       return ok({
         ...st,
         media: urls,
         saved,
-        media_note: urls.length
-          ? (needsKey
-            ? 'Gateway proxy URLs (/v1/videos/.../content) need the WanAPIs key (browser access returns 401) and expire with the upstream result. Pass save_dir to download.'
-            : 'Direct upstream media URLs do not require an API key, but expire with the upstream result (~24h). Pass save_dir to download locally.')
-          : undefined,
+        media_note: note ?? (urls.length
+          ? 'Direct upstream media URLs do not require an API key, but expire with the upstream result (~24h). Pass save_dir to download locally.'
+          : undefined),
       });
     }
 

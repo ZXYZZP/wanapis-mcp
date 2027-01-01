@@ -129,6 +129,10 @@ node scripts/wanapis.mjs image "Paint this scene at dusk" --model muse-image-2 \
   --reference-image ./scene.png --aspect 16:9 --out ./dusk.png
 ```
 
+Use publicly reachable URLs without embedded credentials for reference media,
+including `wan3.0-video` when listed. Localhost, private IP addresses and link-local
+addresses fail validation. Use inline images or local files only where supported.
+
 **Use public HTTPS URLs only** for references with `pixverse-v7`, `flux-3.1-video`,
 `Bach-1.0-Pro-Film`, `Bach-1.0-Pro-Ads`, `hy-image-v3.5-preview`, `mai-image-2.7`
 and `mai-image-2.7-flash`. Keep the Bach IDs case-sensitive. For `pixverse-v7`,
@@ -190,8 +194,11 @@ All local paths for these models are uploaded automatically before submission.
 
 Video is always asynchronous. Image models marked async are polled in the same way.
 If polling is interrupted, recover the existing task with `task <task_id>` instead
-of submitting another paid generation. Use `--out` to save a local file. Result
-links can expire, so download files you need to keep.
+of submitting another paid generation. Use `--out` to save a local file before
+the link expires. Gateway image and video links at `/api/task-media/<task_id>`
+and `/v1/videos/<task_id>/content` require authentication. A browser can return
+401. The CLI uses the configured official gateway for matching official task
+links and refuses authenticated redirects. Never send the key to a CDN.
 
 Cancelling the client does not cancel upstream work or its charge. Do not retry a
 slow submission unless the original request is known to have failed before it was

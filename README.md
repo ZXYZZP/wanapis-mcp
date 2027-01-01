@@ -4,7 +4,7 @@
 
 Start without a login or a preconfigured key. [WanAPI](https://wanapi.ai) gives you one prepaid balance across 170+ live text, image and video models. You confirm each top-up at a hosted checkout with Stripe (Global, USD) or Alipay ([China Mainland](https://wanapis.com)). The agent never tops up automatically.
 
-The official npm release `@wanapis/mcp@0.3.2`, maintained by [Portvane Labs](https://portvane.ai), includes **12 tools, 2 offline Resources, 2 offline Prompts** and the `wanapi-agent` CLI. Use MCP to optimize video prompts, generate images and animate stills. For general text generation, use WanAPI's OpenAI-compatible API.
+The official npm release `@wanapis/mcp@0.3.3`, maintained by [Portvane Labs](https://portvane.ai), includes **12 tools, 2 offline Resources, 2 offline Prompts** and the `wanapi-agent` CLI. Use MCP to optimize video prompts, generate images and animate stills. For general text generation, use WanAPI's OpenAI-compatible API.
 
 [Pricing](https://wanapi.ai/pricing) · [Multimodal API pricing](https://wanapi.ai/compare/multimodal-api-pricing) · [Agent onboarding](https://wanapi.ai/docs/agent-onboarding) · [HTTP 402 guide](https://wanapi.ai/guides/agent-http-402-payments) · [Service status](https://status.wanapi.ai) · [llms.txt](https://wanapi.ai/llms.txt) · [wanapi-quickstarts](https://github.com/ZXYZZP/wanapi-quickstarts)
 
@@ -279,7 +279,11 @@ images with local uploads, use `aspect` and omit `resolution`, `size` and `count
 {"model":"grok-imagine-image-2.0","prompt":"Turn the sketch into a watercolor","reference_images":["./sketch.png"],"aspect":"auto"}
 ```
 
-An owner-authenticated `/v1/media` URL cannot serve as a public reference.
+Use publicly reachable reference URLs without embedded credentials. The clients
+reject localhost, private IP addresses and link-local addresses before submission,
+including for catalog models such as `wan3.0-video`. For models that accept inline
+images or local uploads, those options remain available. An owner-authenticated
+`/v1/media` URL cannot serve as a public HTTPS reference.
 The separate `minimax-h3` model uses `POST /v1/videos/assets` for local files.
 
 ### GPT Image 2.5 / 2.6
@@ -468,11 +472,12 @@ task and the account usage logs for the amount actually billed.
   remain queryable for 30 minutes from submission, so you can check the result first and then call
   `wanapis_check_task` again with `save_dir`, including after a download error. Jobs are
   kept in memory and do not survive a server restart.
-- **Video URLs need your API key; image URLs do not.** Video results are served
-  through the gateway's own media proxy, so opening one in a browser returns
-  401 — don't hand the raw link to a user. Images come back as upstream CDN
-  links that anyone can open. `save_dir` on `wanapis_check_task` sidesteps the
-  difference by downloading either kind to disk.
+- **Gateway image and video links require your API key.** Opening
+  `/api/task-media/<task_id>` or `/v1/videos/<task_id>/content` in a browser can
+  return 401. Use `wanapis_check_task` with `save_dir` or the Skill CLI with
+  `--out`. The clients download matching official task links through the configured
+  official gateway. They refuse authenticated redirects and send no key to
+  third-party CDN links. Retry a failed download with the existing task ID.
 - **Result URLs expire** once the upstream result does (roughly 24h). Download
   what you want to keep.
 - **Local media is uploaded, not forwarded as a path.** H3 uses an opaque `asset_id`

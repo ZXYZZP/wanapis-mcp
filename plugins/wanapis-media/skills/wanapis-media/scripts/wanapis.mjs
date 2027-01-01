@@ -10,6 +10,7 @@
  */
 import { writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import { BlockList } from 'node:net';
 import { pathToFileURL } from 'node:url';
 
 const BASE = (process.env.WANAPIS_BASE_URL || process.env.WANAPI_BASE_URL || 'https://api.wanapis.com')
@@ -17,7 +18,106 @@ const BASE = (process.env.WANAPIS_BASE_URL || process.env.WANAPI_BASE_URL || 'ht
 const KEY = process.env.WANAPIS_API_KEY || process.env.WANAPI_API_KEY;
 
 // BEGIN GENERATED MEDIA HELPERS
+// Source: src/media-urls.js
+
+// Parse without including a possibly signed URL in an exception.
+function mediaUrl(value) {
+  if (typeof value !== 'string' || !/^https?:\/\/[^/?#@]+(?:[/?#]|$)/i.test(value) || /[\s\\\x00-\x1f\x7f]/.test(value)) return null;
+  try { return new URL(value); } catch { return null; }
+}
+
+const apiOrigins = new Set(['https://api.wanapis.com', 'https://api.wanapi.ai']);
+const gatewayOrigins = new Set([...apiOrigins, 'https://console.wanapis.com', 'https://console.wanapi.ai']);
+
+function isTaskResult(path, taskId) {
+  if (typeof taskId !== 'string' || !/^[A-Za-z0-9_-]+$/.test(taskId)) return false;
+  if (path === `/v1/videos/${taskId}/content`) return true;
+  const route = `/api/task-media/${taskId}?`;
+  return path.startsWith(route) && /^(?:kind=(?:image|video)&index=\d+|index=\d+&kind=(?:image|video))$/.test(path.slice(route.length));
+}
+
+// A result is untrusted even when it arrived in an authenticated task response.
+// Bind to the polled ID, never to an ID asserted by the payload or a file name.
+function resultTarget(value, baseUrl, taskId) {
+  const source = mediaUrl(value);
+  const base = new URL(baseUrl);
+  if (!source) throw new Error('Invalid media download URL');
+  const sameOrigin = source.origin === base.origin;
+  const path = source.pathname + source.search;
+  // Do not authorize paths that only match after URL normalization (e.g. ../).
+  const canonical = value === source.origin + path;
+  const prefix = base.pathname.replace(/\/+$/, '');
+  const matches = canonical && isTaskResult(path, taskId);
+  if (matches && apiOrigins.has(source.origin) && gatewayOrigins.has(base.origin) && !prefix) {
+    return { url: base.origin + path, authenticated: true };
+  }
+  // Keep community gateways' existing same-origin media routes under their
+  // configured prefix. A known task route must still match the polled ID.
+  const relative = path.startsWith(prefix + '/') ? path.slice(prefix.length) : null;
+  const communityRoute = relative && !gatewayOrigins.has(base.origin) &&
+    !/^\/(?:api\/task-media|v1\/videos)(?:\/|$)/.test(relative);
+  const authenticated = sameOrigin && canonical && Boolean(matches || communityRoute || (relative && isTaskResult(relative, taskId)));
+  return { url: value, authenticated, unbound: matches && gatewayOrigins.has(source.origin) && !authenticated };
+}
+
+function taskMedia(urls, baseUrl, taskId, saveOption) {
+  const results = urls.map((url) => resultTarget(url, baseUrl, taskId));
+  let note;
+  if (results.some(r => r.unbound)) {
+    note = 'Gateway results need authentication. Check the API base URL. The key cannot be sent to another origin.';
+  } else if (results.some(r => r.authenticated)) {
+    note = `Gateway image and video URLs need the WanAPIs key (browser access returns 401). Use ${saveOption} to download before expiry.`;
+  }
+  return { urls: [...new Set(results.map(r => r.url))], note };
+}
+
+async function fetchMedia(value, baseUrl, apiKey, taskId) {
+  const { url, authenticated } = resultTarget(value, baseUrl, taskId);
+  if (authenticated && !apiKey) throw new Error('Gateway media requires a WanAPIs API key');
+  let res;
+  try {
+    res = await fetch(url, authenticated ? {
+      headers: { Authorization: `Bearer ${apiKey}` }, redirect: 'error',
+    } : {});
+    if (res.ok) {
+      const type = (res.headers.get('content-type') || '').split(';')[0].trim();
+      return { buffer: Buffer.from(await res.arrayBuffer()), type };
+    }
+  } catch {
+    // Transport errors can contain the full signed URL or redirect location.
+    throw new Error('Media download failed. Check the connection and retry the existing task.');
+  }
+  if (res.status === 401) throw new Error('Media download failed (HTTP 401). Check the configured gateway and API key.');
+  throw new Error(`Media download failed (HTTP ${res.status})`);
+}
+
+// URL normalizes alternate IPv4 spellings. BlockList also handles IPv4-mapped IPv6.
+// This is a local preflight only. DNS and redirect checks belong at fetch time.
+const nonpublic = new BlockList();
+for (const [address, bits] of [
+  ['0.0.0.0', 8], ['10.0.0.0', 8], ['100.64.0.0', 10], ['127.0.0.0', 8],
+  ['169.254.0.0', 16], ['172.16.0.0', 12], ['192.168.0.0', 16], ['198.18.0.0', 15], ['224.0.0.0', 3],
+  ['::', 96], ['fc00::', 7], ['fe80::', 10], ['fec0::', 10], ['ff00::', 8],
+]) nonpublic.addSubnet(address, bits, address.includes(':') ? 'ipv6' : 'ipv4');
+
+function nonpublicHost(hostname) {
+  const host = hostname.replace(/\.+$/, '');
+  if (host.startsWith('[')) return nonpublic.check(host.slice(1, -1), 'ipv6');
+  if (/^[\d.]+$/.test(host)) return nonpublic.check(host);
+  return !host.includes('.') || /\.(?:localhost|local|internal|localdomain|lan|home\.arpa)$/.test(host);
+}
+
+function validateReferenceUrl(value, httpsOnly = false) {
+  const url = value.length <= 8192 && mediaUrl(value);
+  if (!url || nonpublicHost(url.hostname) ||
+      (httpsOnly && (url.protocol !== 'https:' || /^\/v1\/media(?:\/|$)/.test(url.pathname)))) {
+    throw new Error(httpsOnly ? 'This model requires public HTTPS references' :
+      'Use a publicly reachable HTTP(S) reference URL without embedded credentials');
+  }
+}
+
 // Source: src/models.js
+
 /** Verified adapters: a catalog entry alone does not establish its request protocol. */
 const QUALITY = {
   seedance: { low: '480p', medium: '720p', high: '1080p' },
@@ -156,6 +256,20 @@ function boolean(value, fallback, field) {
 function positiveInteger(value, field) {
   if (!Number.isSafeInteger(value) || value < 1) throw new Error(`${field} must be a positive integer`);
   return value;
+}
+
+// Only inspect reference fields. Inline data, local file names, asset IDs and
+// text prompts are handled by the individual adapters.
+function validateReferenceOptions(options) {
+  for (const field of ['imageUrl', 'firstFrame', 'lastFrame', 'referenceImages', 'referenceVideos', 'referenceAudio']) {
+    const value = options[field];
+    if (value === undefined) continue;
+    const refs = field.startsWith('reference') && Array.isArray(value) ? value : [value];
+    for (const ref of refs) {
+      if (typeof ref !== 'string') throw new Error('Invalid media reference');
+      if (/^\s*https?:/i.test(ref)) validateReferenceUrl(ref);
+    }
+  }
 }
 
 function imageReferences(value) {
@@ -299,6 +413,7 @@ function h3MediaContent(options = {}) {
 
 /** Shared by request building and pricing; it never makes network requests. */
 function normalizeImageOptions(model, options = {}) {
+  validateReferenceOptions(options);
   const spec = IMAGE_MODELS[model];
   if (!spec) throw new Error(`unknown image model: ${model}`);
   unsupported(options, ['seconds', 'ratio', 'fast_mode', 'context_ir_enabled', 'imageUrl'], model);
@@ -371,6 +486,7 @@ function museReferences(options) {
 }
 
 function normalizeVideoOptions(model, options = {}) {
+  validateReferenceOptions(options);
   const spec = VIDEO_MODELS[model];
   if (!spec) throw new Error(`unknown video model: ${model}`);
   if (spec.family === 'native-video') {
@@ -592,6 +708,7 @@ function buildVideoBody(model, options = {}) {
 }
 
 function buildRegenerationBody(options = {}) {
+  validateReferenceOptions(options);
   const mode = options.mode ?? 'content';
   if (mode !== 'source' && mode !== 'content') throw new Error('mode must be source or content');
   if (options.imageUrl !== undefined) throw new Error('regeneration requires typed media, not image_url');
@@ -855,13 +972,7 @@ function genericReferences(refs, spec, model) {
     if (typeof ref !== 'string' || !ref.length) throw new Error('Invalid reference image');
     if (publicOnly && !/^https:\/\//i.test(ref)) throw new Error(`${model} requires public HTTPS references`);
     if (/^https?:\/\//i.test(ref)) {
-      let url;
-      if (ref.length <= 8192 && !/[\s\\]/.test(ref)) { try { url = new URL(ref); } catch {} }
-      if (publicOnly && url && (/^\/v1\/media(?:\/|$)/.test(url.pathname) ||
-          /^(?:localhost\.?$|127\.|10\.|192\.168\.|172\.(?:1[6-9]|2\d|3[01])\.|169\.254\.|\[::1\]$)/i.test(url.hostname))) {
-        throw new Error(`${model} requires public HTTPS references`);
-      }
-      if (!url?.hostname || url.username || url.password) throw new Error('Invalid reference image URL');
+      validateReferenceUrl(ref, publicOnly);
     } else {
       // Bound input before copying or decoding it. Base64 length determines decoded size.
       const limit = Math.ceil(remaining / 3) * 4;
@@ -904,10 +1015,11 @@ function normalizeCatalogOptions(resolved, options = {}) {
       if (!Array.isArray(value) || value.some((item) => typeof item !== 'string' || !item.trim())) {
         throw new Error(`${option} must be an array of non-empty strings`);
       }
-      settings[name] = value;
-    } else {
-      settings[name] = value;
+      for (const item of value) {
+        if (/^\s*https?:/i.test(item)) validateReferenceUrl(item);
+      }
     }
+    settings[name] = value;
   }
   for (const [name, p] of Object.entries(parameters)) {
     const value = mediaOwn(settings, name) ? settings[name] : (mediaOwn(p, 'default') ? p.default : undefined);
@@ -1383,6 +1495,7 @@ async function api(pathname, { method = 'GET', body, timeoutMs = 420000, authent
   try {
     const res = await fetch(BASE + pathname, {
       method,
+      redirect: authenticated ? 'error' : 'follow',
       headers: { ...(authenticated ? { Authorization: `Bearer ${KEY}` } : {}), 'Content-Type': 'application/json' },
       body: body ? JSON.stringify(body) : undefined,
       signal: ctrl.signal,
@@ -1393,21 +1506,6 @@ async function api(pathname, { method = 'GET', body, timeoutMs = 420000, authent
     if (!res.ok) throw new Error(`${res.status}: ${json?.error?.message || json?.message || text.slice(0, 200)}`);
     return json;
   } finally { clearTimeout(timer); }
-}
-
-/**
- * 下载媒体。
- *
- * ⚠️ 只对自家域名带 Authorization。图片结果是上游 CDN 直链(公开可访问)，
- * 对它发 key 等于把用户凭据泄露给第三方；视频走自家代理，不带 key 会 401。
- */
-async function download(url, out) {
-  const sameHost = new URL(url).host === new URL(BASE).host;
-  const res = await fetch(url, sameHost ? { headers: { Authorization: `Bearer ${KEY}` } } : {});
-  if (!res.ok) throw new Error(`下载失败 ${res.status}: ${url}`);
-  const buf = Buffer.from(await res.arrayBuffer());
-  await writeFile(out, buf);
-  return { path: out, bytes: buf.length };
 }
 
 // ── 结果解析 ───────────────────────────────────────────────────
@@ -1462,8 +1560,10 @@ async function pollTask(kind, taskId, { quiet } = {}) {
       `node wanapis.mjs task ${taskId} --kind ${kind}`);
 }
 
-function report(d, urls, saved) {
-  const out = { status: 'success', media: urls };
+async function report(d, results, dest, taskId) {
+  const { urls, note } = taskMedia(results, BASE, taskId, '--out');
+  const saved = await saveAll(urls, dest, taskId);
+  const out = { status: 'success', media: urls, media_note: note };
   const cny = (value) => typeof value === 'number' ? value / QUOTA_PER_CNY : null;
   if (d.billing) {
     out.billing = {
@@ -1550,7 +1650,7 @@ async function apiUpload(filePath, mediaType, bindingAssetId) {
   if (bindingAssetId) form.append('binding_asset_id', bindingAssetId);
   form.append('file', new Blob([buffer], { type: mime }), filename);
   const res = await fetch(BASE + '/v1/videos/assets', {
-    method: 'POST',
+    method: 'POST', redirect: 'error',
     headers: { Authorization: `Bearer ${KEY}` },
     body: form,
   });
@@ -1592,7 +1692,7 @@ async function apiUploadTemporary(filePath, mediaType, model) {
   form.append('media_type', mediaType);
   form.append('file', new Blob([buffer], { type: mime }), filename);
   const res = await fetch(BASE + '/v1/media', {
-    method: 'POST',
+    method: 'POST', redirect: 'error',
     headers: { Authorization: `Bearer ${KEY}` },
     body: form,
   });
@@ -1686,7 +1786,7 @@ const HELP = `WanAPIs 生图/生视频 CLI
       独立提示词优化（文本任务，单独计费）。拿到结果后用于生成时加 --context-ir-enabled false。
 
   task <task_id> --kind video|image|prompt [--out FILE]
-      查已提交的任务(轮询中断后用它接回来)。
+      查已提交的任务(轮询中断后用它接回来)。网关图片和视频链接需要密钥，用 --out 保存。
 
   models [--kind video|image]
       从网关读取可用模型、参数与默认值。使用 generatable=true 的条目。
@@ -1741,12 +1841,12 @@ async function main() {
       if (!taskId) die(`响应里没有 task_id: ${JSON.stringify(res).slice(0, 200)}`);
       const { d } = await pollTask('image', taskId);
       const urls = extractMediaUrls({ data: d });
-      report(d, urls, await saveAll(urls, flags.out, taskId));
+      await report(d, urls, flags.out, taskId);
       return;
     }
     const urls = (res?.data ?? []).map((x) => x?.url).filter((u) => typeof u === 'string');
     if (!urls.length) die('模型返回了内联数据而非 URL,已跳过(避免撑爆上下文)');
-    report({}, urls, await saveAll(urls, flags.out, 'image'));
+    await report({}, urls, flags.out);
     return;
   }
 
@@ -1805,7 +1905,7 @@ async function main() {
     if (!taskId) die(`响应里没有 task_id: ${JSON.stringify(res).slice(0, 200)}`);
     const { d } = await pollTask('video', taskId);
     const urls = extractMediaUrls({ data: d });
-    report(d, urls, await saveAll(urls, flags.out, taskId));
+    await report(d, urls, flags.out, taskId);
     return;
   }
 
@@ -1872,7 +1972,7 @@ async function main() {
     if (!taskId) die(`响应里没有 task_id: ${JSON.stringify(res).slice(0, 200)}`);
     const { d } = await pollTask('video', taskId);
     const urls = extractMediaUrls({ data: d });
-    report(d, urls, await saveAll(urls, flags.out, taskId));
+    await report(d, urls, flags.out, taskId);
     return;
   }
 
@@ -1886,7 +1986,7 @@ async function main() {
     const taskId = res?.task_id ?? res?.id ?? (Array.isArray(res?.data) ? res.data[0]?.task_id : res?.data?.task_id);
     if (!taskId) die(`响应里没有 task_id: ${JSON.stringify(res).slice(0, 200)}`);
     const { d } = await pollTask('prompt', taskId);
-    report(d, [], undefined);
+    await report(d, []);
     return;
   }
 
@@ -1903,16 +2003,16 @@ async function main() {
     const d = payload?.data ?? payload ?? {};
     const status = String(d.status ?? '').toLowerCase();
     if (!DONE_OK.has(status)) { console.log(JSON.stringify({ status, progress: d.progress ?? null }, null, 2)); return; }
-    if (kind === 'prompt') { report(d, [], undefined); return; }
+    if (kind === 'prompt') { await report(d, []); return; }
     const urls = extractMediaUrls(payload);
-    report(d, urls, await saveAll(urls, flags.out, taskId));
+    await report(d, urls, flags.out, taskId);
     return;
   }
 
   die(`未知命令: ${cmd}\n\n${HELP}`);
 }
 
-async function saveAll(urls, out, stem) {
+async function saveAll(urls, out, taskId) {
   if (!out || !urls.length) return undefined;
   const saved = [];
   for (const [i, url] of urls.entries()) {
@@ -1920,7 +2020,9 @@ async function saveAll(urls, out, stem) {
       ? path.join(path.dirname(out), `${path.basename(out, path.extname(out))}-${i + 1}${path.extname(out)}`)
       : out;
     process.stderr.write(`  下载 → ${dest}\n`);
-    saved.push(await download(url, dest));
+    const { buffer } = await fetchMedia(url, BASE, KEY, taskId);
+    await writeFile(dest, buffer);
+    saved.push({ path: dest, bytes: buffer.length });
   }
   return saved;
 }

@@ -472,7 +472,8 @@ test('failed image download can be retried using the same finished job', async (
   const created = await server.call('wanapis_generate_image', { prompt: 'offline demo' });
   await server.control('finish-image', {}, 'image-finished');
   const failed = await server.call('wanapis_check_task', { task_id: created.data.job_id, save_dir: dir });
-  assert.match(failed.data.saved[0].error, /fixture download interrupted/);
+  assert.match(failed.data.saved[0].error, /download failed/i);
+  assert.doesNotMatch(JSON.stringify(failed.data.saved), /https?:|fixture download interrupted/);
   const retried = await server.call('wanapis_check_task', { task_id: created.data.job_id, save_dir: dir });
   assert.equal(retried.isError, undefined, JSON.stringify(retried.data));
   assert.equal(retried.data.saved.length, 1);

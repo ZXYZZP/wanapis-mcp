@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.3 — 2027-01-02
+
+- Download authenticated gateway results through the configured API origin when the task ID and route match. Keep CDN downloads free of API credentials and block authenticated redirects.
+- Reject local and private reference addresses before submission. Supported uploads and inline image inputs remain available.
+- Keep signed URLs out of download errors and explain how to retry a download using the existing task. The standalone Skill and Codex plugin include the same fixes.
+
 ## 0.3.2 — 2026-12-30
 
 - Add 12 media models across catalog discovery, cost estimation, MCP tools and the standalone Skill (`skills/wanapis-media.zip`), keeping the exact 12 MCP tools:

@@ -1,6 +1,6 @@
 {
   "name": "@wanapis/mcp",
-  "version": "0.3.2",
+  "version": "0.3.3",
   "description": "WanAPI MCP server and wanapi-agent CLI for agent onboarding, model discovery, human-confirmed top-ups, HTTP 402 recovery guides, image and video generation.",
   "type": "module",
   "bin": {

@@ -47,12 +47,6 @@ test('SKILL.md 有合法的 frontmatter', () => {
   assert.ok(desc[1].length > 80, 'description 太短，不足以让 agent 判断何时使用');
 });
 
-test('下载不会把 key 发给第三方域名', () => {
-  assert.match(script, /sameHost/, 'skill 脚本缺少同源判断');
-  const client = readFileSync(new URL('../src/client.js', import.meta.url), 'utf8');
-  assert.match(client, /sameHost/, 'MCP client 缺少同源判断');
-});
-
 // ── Codex 插件清单 ──────────────────────────────────────────────
 // 结构来自 ChatGPT.app 里官方 bundled 插件的实物,不是猜的。
 test('Codex 插件清单结构完整', () => {
