@@ -1,3 +1,5 @@
+import { validateReferenceUrl } from './media-urls.js';
+
 /** Verified adapters: a catalog entry alone does not establish its request protocol. */
 export const QUALITY = {
   seedance: { low: '480p', medium: '720p', high: '1080p' },
@@ -136,6 +138,20 @@ function boolean(value, fallback, field) {
 function positiveInteger(value, field) {
   if (!Number.isSafeInteger(value) || value < 1) throw new Error(`${field} must be a positive integer`);
   return value;
+}
+
+// Only inspect reference fields. Inline data, local file names, asset IDs and
+// text prompts are handled by the individual adapters.
+function validateReferenceOptions(options) {
+  for (const field of ['imageUrl', 'firstFrame', 'lastFrame', 'referenceImages', 'referenceVideos', 'referenceAudio']) {
+    const value = options[field];
+    if (value === undefined) continue;
+    const refs = field.startsWith('reference') && Array.isArray(value) ? value : [value];
+    for (const ref of refs) {
+      if (typeof ref !== 'string') throw new Error('Invalid media reference');
+      if (/^\s*https?:/i.test(ref)) validateReferenceUrl(ref);
+    }
+  }
 }
 
 function imageReferences(value) {
@@ -279,6 +295,7 @@ function h3MediaContent(options = {}) {
 
 /** Shared by request building and pricing; it never makes network requests. */
 export function normalizeImageOptions(model, options = {}) {
+  validateReferenceOptions(options);
   const spec = IMAGE_MODELS[model];
   if (!spec) throw new Error(`unknown image model: ${model}`);
   unsupported(options, ['seconds', 'ratio', 'fast_mode', 'context_ir_enabled', 'imageUrl'], model);
@@ -351,6 +368,7 @@ function museReferences(options) {
 }
 
 export function normalizeVideoOptions(model, options = {}) {
+  validateReferenceOptions(options);
   const spec = VIDEO_MODELS[model];
   if (!spec) throw new Error(`unknown video model: ${model}`);
   if (spec.family === 'native-video') {
@@ -572,6 +590,7 @@ export function buildVideoBody(model, options = {}) {
 }
 
 export function buildRegenerationBody(options = {}) {
+  validateReferenceOptions(options);
   const mode = options.mode ?? 'content';
   if (mode !== 'source' && mode !== 'content') throw new Error('mode must be source or content');
   if (options.imageUrl !== undefined) throw new Error('regeneration requires typed media, not image_url');

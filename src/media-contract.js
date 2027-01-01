@@ -1,3 +1,4 @@
+import { validateReferenceUrl } from './media-urls.js';
 import { IMAGE_MODELS, VIDEO_MODELS, PUBLIC_HTTPS_MODELS, buildImageBody, buildVideoBody, submitPath, supportsTemporaryMediaUpload, validateTemporaryMediaOptions } from './models.js';
 
 // Catalog data selects from these native fields and local routes; it cannot define a
@@ -128,13 +129,7 @@ function genericReferences(refs, spec, model) {
     if (typeof ref !== 'string' || !ref.length) throw new Error('Invalid reference image');
     if (publicOnly && !/^https:\/\//i.test(ref)) throw new Error(`${model} requires public HTTPS references`);
     if (/^https?:\/\//i.test(ref)) {
-      let url;
-      if (ref.length <= 8192 && !/[\s\\]/.test(ref)) { try { url = new URL(ref); } catch {} }
-      if (publicOnly && url && (/^\/v1\/media(?:\/|$)/.test(url.pathname) ||
-          /^(?:localhost\.?$|127\.|10\.|192\.168\.|172\.(?:1[6-9]|2\d|3[01])\.|169\.254\.|\[::1\]$)/i.test(url.hostname))) {
-        throw new Error(`${model} requires public HTTPS references`);
-      }
-      if (!url?.hostname || url.username || url.password) throw new Error('Invalid reference image URL');
+      validateReferenceUrl(ref, publicOnly);
     } else {
       // Bound input before copying or decoding it. Base64 length determines decoded size.
       const limit = Math.ceil(remaining / 3) * 4;
@@ -177,10 +172,11 @@ export function normalizeCatalogOptions(resolved, options = {}) {
       if (!Array.isArray(value) || value.some((item) => typeof item !== 'string' || !item.trim())) {
         throw new Error(`${option} must be an array of non-empty strings`);
       }
-      settings[name] = value;
-    } else {
-      settings[name] = value;
+      for (const item of value) {
+        if (/^\s*https?:/i.test(item)) validateReferenceUrl(item);
+      }
     }
+    settings[name] = value;
   }
   for (const [name, p] of Object.entries(parameters)) {
     const value = mediaOwn(settings, name) ? settings[name] : (mediaOwn(p, 'default') ? p.default : undefined);

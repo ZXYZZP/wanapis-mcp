@@ -2,6 +2,7 @@
 import { readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { supportsTemporaryMediaUpload } from './models.js';
+import { fetchMedia } from './media-urls.js';
 
 const DEFAULT_BASE = 'https://api.wanapis.com';
 const MISSING_KEY = 'WANAPIS_API_KEY is required (or set WANAPI_API_KEY)';
@@ -37,6 +38,7 @@ export class WanApisClient {
     try {
       const res = await fetch(this.baseUrl + path, {
         method,
+        redirect: authenticated ? 'error' : 'follow',
         headers: {
           ...(authenticated ? { Authorization: `Bearer ${this.apiKey}` } : {}),
           'Content-Type': 'application/json',
@@ -108,7 +110,7 @@ export class WanApisClient {
     const timer = setTimeout(() => ctrl.abort(), 180000);
     try {
       const res = await fetch(this.baseUrl + '/v1/videos/assets', {
-        method: 'POST',
+        method: 'POST', redirect: 'error',
         headers: { Authorization: `Bearer ${this.apiKey}` },
         body: form,
         signal: ctrl.signal,
@@ -157,7 +159,7 @@ export class WanApisClient {
     const timer = setTimeout(() => ctrl.abort(), 180000);
     try {
       const res = await fetch(this.baseUrl + '/v1/media', {
-        method: 'POST',
+        method: 'POST', redirect: 'error',
         headers: { Authorization: `Bearer ${this.apiKey}` },
         body: form,
         signal: ctrl.signal,
@@ -220,25 +222,10 @@ export class WanApisClient {
     return this.#request('/api/pricing', { timeoutMs: 30000, authenticated: false });
   }
 
-  /**
-   * 把媒体下载到本地。
-   *
-   * 必须走这里、不能让 agent 把 URL 直接交给用户:结果 URL 指向网关自己的
-   * 媒体代理，**要带 Bearer key 才给内容**(裸访问一律 401)。上游直链被网关
-   * 主动重写掉了(防多出口泄露)，所以不存在可公开分享的地址。
-   */
-  async download(url, destDir, basename) {
-    // ⚠️ 只对自家域名带 Authorization。图片结果是上游 CDN 直链(本来就公开)，
-    // 对它发 key 等于把用户凭据泄露给第三方；视频走自家代理，不带 key 会 401。
-    const sameHost = new URL(url).host === new URL(this.baseUrl).host;
-    const res = await fetch(url, sameHost
-      ? { headers: { Authorization: `Bearer ${this.apiKey}` } }
-      : {});
-    if (!res.ok) throw new Error(`download failed ${res.status} for ${url}`);
-    const type = (res.headers.get('content-type') || '').split(';')[0].trim();
+  async download(url, destDir, basename, taskId) {
+    const { buffer: buf, type } = await fetchMedia(url, this.baseUrl, this.apiKey, taskId);
     const ext = EXT_BY_TYPE[type] || '.bin';
     const dest = path.join(destDir, basename.endsWith(ext) ? basename : basename + ext);
-    const buf = Buffer.from(await res.arrayBuffer());
     await writeFile(dest, buf);
     return { path: dest, bytes: buf.length, contentType: type };
   }
